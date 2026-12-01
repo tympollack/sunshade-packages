@@ -64,4 +64,36 @@ describe('@digitalcanopy/analytics client', () => {
     await disabled.teardown();
     expect(collector.batches).toHaveLength(0);
   });
+
+  it('sanitizes query strings and camelCase sensitive keys, and copies payloads at enqueue time', async () => {
+    const collector = createCollector();
+    const analytics = createAnalyticsClient({ appId: 'sunshade-www', transport: collector.transport });
+    const payload = { section: 'hero' };
+
+    expect(analytics.track('enter_hub_cta_click', payload, '/?accessToken=secret')).toBe(true);
+    expect(analytics.track('enter_hub_cta_click', { accessToken: 'secret' })).toBe(false);
+    expect(analytics.track('enter_hub_cta_click', { walletAddress: 'secret' })).toBe(false);
+    payload.section = 'mutated';
+    await analytics.teardown();
+
+    expect(collector.batches.flat()).toHaveLength(1);
+    expect(collector.batches[0][0].path).toBe('/');
+    expect(collector.batches[0][0].payload).toEqual({ section: 'hero' });
+  });
+
+  it('reports failure when no transport destination exists and limits batches to batchSize', async () => {
+    const collector = createCollector();
+    const destinationless = createAnalyticsClient({ appId: 'sunshade-www' });
+    expect(destinationless.enabled).toBe(false);
+    expect(destinationless.track('pageview')).toBe(false);
+
+    const analytics = createAnalyticsClient({ appId: 'sunshade-www', transport: collector.transport, batchSize: 2 });
+    analytics.track('pageview', undefined, '/1');
+    analytics.track('pageview', undefined, '/2');
+    analytics.track('pageview', undefined, '/3');
+    await analytics.teardown();
+
+    expect(collector.batches.map((batch) => batch.length)).toEqual([2, 1]);
+  });
+
 });

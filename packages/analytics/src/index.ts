@@ -47,11 +47,15 @@ export interface AnalyticsClient {
 }
 
 const FORBIDDEN_KEY_PATTERN = /(^|_)(email|user_?id|session|token|wallet|ip|cookie|password|secret)(_|$)/i;
+
+function normalizeKey(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+}
 const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{1,80}$/;
 
 function currentPath(): string {
   if (typeof window !== 'undefined' && window.location) {
-    return `${window.location.pathname}${window.location.search}` || '/';
+    return window.location.pathname || '/';
   }
   return '/';
 }
@@ -62,13 +66,22 @@ function hasForbiddenKey(value: unknown, depth = 0): boolean {
   if (typeof value !== 'object') return false;
 
   return Object.entries(value as Record<string, unknown>).some(
-    ([key, nested]) => FORBIDDEN_KEY_PATTERN.test(key) || hasForbiddenKey(nested, depth + 1)
+    ([key, nested]) => FORBIDDEN_KEY_PATTERN.test(normalizeKey(key)) || hasForbiddenKey(nested, depth + 1)
   );
 }
 
 function cleanPath(path: string | undefined): string {
   const candidate = (path || currentPath()).trim() || '/';
-  return candidate.slice(0, 240);
+  try {
+    return new URL(candidate, 'https://analytics.local').pathname.slice(0, 240) || '/';
+  } catch {
+    return candidate.split(/[?#]/, 1)[0].slice(0, 240) || '/';
+  }
+}
+
+function clonePayload(payload: AnalyticsPayload | undefined): AnalyticsPayload | undefined {
+  if (!payload) return undefined;
+  return JSON.parse(JSON.stringify(payload)) as AnalyticsPayload;
 }
 
 function validatePayload(payload: AnalyticsPayload | undefined): boolean {
@@ -80,11 +93,6 @@ export function createHttpTransport(endpoint: string): AnalyticsTransport {
   return async (events) => {
     if (!endpoint || events.length === 0) return;
     const body = JSON.stringify({ events });
-
-    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-      const sent = navigator.sendBeacon(endpoint, new Blob([body], { type: 'application/json' }));
-      if (sent) return;
-    }
 
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -103,24 +111,37 @@ export function createHttpTransport(endpoint: string): AnalyticsTransport {
 
 export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsClient {
   const appId = config.appId.trim();
-  const enabled = config.enabled !== false && Boolean(appId);
+  const transport = config.transport || (config.endpoint ? createHttpTransport(config.endpoint) : undefined);
+  const enabled = config.enabled !== false && Boolean(appId) && Boolean(transport);
   const batchSize = Math.max(1, Math.min(config.batchSize ?? 10, 50));
   const flushIntervalMs = Math.max(250, config.flushIntervalMs ?? 2000);
-  const transport = config.transport || (config.endpoint ? createHttpTransport(config.endpoint) : undefined);
   const queue: AnalyticsEvent[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
-  let flushing = false;
+  let activeFlush: Promise<void> | null = null;
+  let tornDown = false;
 
   async function flush(): Promise<void> {
-    if (flushing || queue.length === 0 || !transport || !enabled) return;
-    flushing = true;
-    const events = queue.splice(0, queue.length);
+    if (!transport || !enabled) return;
+    if (activeFlush) return activeFlush;
+
+    activeFlush = (async () => {
+      while (queue.length > 0) {
+        const events = queue.splice(0, batchSize);
+        try {
+          await transport(events);
+        } catch {
+          queue.unshift(...events);
+          if (queue.length > 100) queue.splice(0, queue.length - 100);
+          break;
+        }
+      }
+    })();
+
     try {
-      await transport(events);
-    } catch {
-      queue.unshift(...events.slice(0, 100));
+      await activeFlush;
     } finally {
-      flushing = false;
+      activeFlush = null;
+      if (!tornDown && queue.length > 0) schedule();
     }
   }
 
@@ -136,14 +157,15 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
   }
 
   function track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean {
-    if (!enabled || !EVENT_NAME_PATTERN.test(name) || !validatePayload(payload)) return false;
+    if (!enabled || tornDown || !EVENT_NAME_PATTERN.test(name) || !validatePayload(payload)) return false;
 
+    if (queue.length >= 100) queue.splice(0, queue.length - 99);
     queue.push({
       name,
       appId,
       path: cleanPath(path),
       occurredAt: new Date().toISOString(),
-      payload,
+      payload: clonePayload(payload),
     });
 
     if (queue.length >= batchSize) {
@@ -155,6 +177,18 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     return true;
   }
 
+  const flushOnExit = () => {
+    void flush();
+  };
+  const flushWhenHidden = () => {
+    if (document.visibilityState === 'hidden') flushOnExit();
+  };
+
+  if (typeof window !== 'undefined' && transport && enabled) {
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+  }
+
   return {
     appId,
     enabled,
@@ -164,6 +198,11 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     },
     flush,
     async teardown() {
+      tornDown = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flushOnExit);
+        document.removeEventListener('visibilitychange', flushWhenHidden);
+      }
       if (timer) {
         clearInterval(timer);
         timer = null;

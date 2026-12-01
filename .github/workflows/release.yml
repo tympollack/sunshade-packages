@@ -23,6 +23,7 @@ on:
         options:
           - all
           - '@digitalcanopy/ui'
+          - '@digitalcanopy/analytics'
           - '@digitalcanopy/supabase'
           - '@digitalcanopy/assets'
           - '@digitalcanopy/audio'
