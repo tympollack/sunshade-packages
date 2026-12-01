@@ -129,8 +129,9 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     timer = setInterval(() => {
       void flush();
     }, flushIntervalMs);
-    if (typeof timer === 'object' && timer && 'unref' in timer && typeof timer.unref === 'function') {
-      timer.unref();
+    const maybeUnref = (timer as unknown as { unref?: () => void } | null)?.unref;
+    if (typeof maybeUnref === 'function') {
+      maybeUnref.call(timer);
     }
   }
 
