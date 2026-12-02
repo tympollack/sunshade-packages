@@ -100,18 +100,26 @@ describe('@digitalcanopy/analytics client', () => {
   it('drains events queued during an active send when teardown runs', async () => {
     const batches: AnalyticsEvent[][] = [];
     let releaseFirstSend!: () => void;
+    let markFirstSendEntered!: () => void;
     const firstSend = new Promise<void>((resolve) => {
       releaseFirstSend = resolve;
+    });
+    const firstSendEntered = new Promise<void>((resolve) => {
+      markFirstSendEntered = resolve;
     });
     let sendCount = 0;
     const transport = async (events: AnalyticsEvent[]) => {
       sendCount += 1;
       batches.push(events);
-      if (sendCount === 1) await firstSend;
+      if (sendCount === 1) {
+        markFirstSendEntered();
+        await firstSend;
+      }
     };
     const analytics = createAnalyticsClient({ appId: 'sunshade-www', transport, batchSize: 1 });
 
     analytics.track('pageview', undefined, '/first');
+    await firstSendEntered;
     analytics.track('pageview', undefined, '/second');
     const teardownPromise = analytics.teardown();
     releaseFirstSend();
