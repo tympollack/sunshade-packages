@@ -9,12 +9,18 @@ The client:
 - rejects event payloads containing identity, credential, wallet, token, session, IP, or cookie keys
 - exposes a small React provider through `@digitalcanopy/analytics/react`
 
+React provider lifecycle notes:
+
+- provider-owned clients use reversible teardown, so React Strict Mode replay does not permanently disable the client still in context
+- caller-supplied clients are never torn down by the provider; their lifecycle remains with the caller
+- browser exit listeners are registered lazily on the first tracked event and removed on teardown
+
 ```ts
 import { createAnalyticsClient } from '@digitalcanopy/analytics';
 
 const analytics = createAnalyticsClient({
   appId: 'sunshade-www',
-  endpoint: 'https://hub.sunshade.icu/api/public/analytics',
+  endpoint: 'https://hub.sunshade.icu/api/analytics/public',
 });
 
 analytics.pageview('/');
