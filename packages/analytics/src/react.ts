@@ -40,11 +40,14 @@ export function AnalyticsProvider({
   );
 
   useEffect(() => {
+    if (client) return;
     return () => {
       void analytics.teardown();
     };
-  }, [analytics]);
+  }, [analytics, client]);
 
+  // Supplied clients remain owned by their caller: unmounting one provider must
+  // not disable analytics still used by another provider or application shell.
   return React.createElement(AnalyticsContext.Provider, { value: analytics }, children);
 }
 

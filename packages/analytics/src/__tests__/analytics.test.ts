@@ -96,4 +96,29 @@ describe('@digitalcanopy/analytics client', () => {
     expect(collector.batches.map((batch) => batch.length)).toEqual([2, 1]);
   });
 
+
+  it('drains events queued during an active send when teardown runs', async () => {
+    const batches: AnalyticsEvent[][] = [];
+    let releaseFirstSend!: () => void;
+    const firstSend = new Promise<void>((resolve) => {
+      releaseFirstSend = resolve;
+    });
+    let sendCount = 0;
+    const transport = async (events: AnalyticsEvent[]) => {
+      sendCount += 1;
+      batches.push(events);
+      if (sendCount === 1) await firstSend;
+    };
+    const analytics = createAnalyticsClient({ appId: 'sunshade-www', transport, batchSize: 1 });
+
+    analytics.track('pageview', undefined, '/first');
+    analytics.track('pageview', undefined, '/second');
+    const teardownPromise = analytics.teardown();
+    releaseFirstSend();
+    await teardownPromise;
+
+    expect(batches).toHaveLength(2);
+    expect(batches.flat().map((event) => event.path)).toEqual(['/first', '/second']);
+  });
+
 });

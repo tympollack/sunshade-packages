@@ -117,14 +117,14 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
   const flushIntervalMs = Math.max(250, config.flushIntervalMs ?? 2000);
   const queue: AnalyticsEvent[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
-  let activeFlush: Promise<void> | null = null;
-  let tornDown = false;
+  let flushChain: Promise<void> = Promise.resolve();
+  let teardownsInProgress = 0;
+  let lifecycleListenersRegistered = false;
 
   async function flush(): Promise<void> {
     if (!transport || !enabled) return;
-    if (activeFlush) return activeFlush;
 
-    activeFlush = (async () => {
+    const run = flushChain.then(async () => {
       while (queue.length > 0) {
         const events = queue.splice(0, batchSize);
         try {
@@ -135,14 +135,11 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
           break;
         }
       }
-    })();
+      if (teardownsInProgress === 0 && queue.length > 0) schedule();
+    });
 
-    try {
-      await activeFlush;
-    } finally {
-      activeFlush = null;
-      if (!tornDown && queue.length > 0) schedule();
-    }
+    flushChain = run;
+    await run;
   }
 
   function schedule(): void {
@@ -156,9 +153,24 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     }
   }
 
-  function track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean {
-    if (!enabled || tornDown || !EVENT_NAME_PATTERN.test(name) || !validatePayload(payload)) return false;
+  function registerLifecycleListeners(): void {
+    if (lifecycleListenersRegistered || typeof window === 'undefined' || !transport || !enabled) return;
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    lifecycleListenersRegistered = true;
+  }
 
+  function unregisterLifecycleListeners(): void {
+    if (!lifecycleListenersRegistered || typeof window === 'undefined') return;
+    window.removeEventListener('pagehide', flushOnExit);
+    document.removeEventListener('visibilitychange', flushWhenHidden);
+    lifecycleListenersRegistered = false;
+  }
+
+  function track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean {
+    if (!enabled || !EVENT_NAME_PATTERN.test(name) || !validatePayload(payload)) return false;
+
+    registerLifecycleListeners();
     if (queue.length >= 100) queue.splice(0, queue.length - 99);
     queue.push({
       name,
@@ -184,11 +196,6 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     if (document.visibilityState === 'hidden') flushOnExit();
   };
 
-  if (typeof window !== 'undefined' && transport && enabled) {
-    window.addEventListener('pagehide', flushOnExit);
-    document.addEventListener('visibilitychange', flushWhenHidden);
-  }
-
   return {
     appId,
     enabled,
@@ -198,16 +205,17 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     },
     flush,
     async teardown() {
-      tornDown = true;
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('pagehide', flushOnExit);
-        document.removeEventListener('visibilitychange', flushWhenHidden);
-      }
+      teardownsInProgress += 1;
+      unregisterLifecycleListeners();
       if (timer) {
         clearInterval(timer);
         timer = null;
       }
-      await flush();
+      try {
+        await flush();
+      } finally {
+        teardownsInProgress -= 1;
+      }
     },
   };
 }
