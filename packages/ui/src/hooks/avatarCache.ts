@@ -40,6 +40,13 @@ export interface AvatarSupabaseClientLike {
   };
 }
 
+export type AvatarFetcher = (userId: string) => Promise<UserAvatarUrls | null>;
+
+export interface AvatarCacheSource {
+  supabaseClient?: AvatarSupabaseClientLike;
+  fetcher?: AvatarFetcher;
+}
+
 export const EMPTY_AVATAR_URLS: UserAvatarUrls = Object.freeze({
   chip: null,
   profile: null,
@@ -53,12 +60,50 @@ const MAX_CACHE_ENTRIES = 500;
 interface CacheEntry {
   urls: UserAvatarUrls;
   expiresAt: number;
+  epoch: number;
 }
 
-const avatarCache = new Map<string, CacheEntry>();
-const defaultInFlight = new Map<string, Promise<UserAvatarUrls>>();
-const clientInFlight = new WeakMap<AvatarSupabaseClientLike, Map<string, Promise<UserAvatarUrls>>>();
+interface SourceStore {
+  cache: Map<string, CacheEntry>;
+  inFlight: Map<string, Promise<UserAvatarUrls>>;
+}
+
+function createSourceStore(): SourceStore {
+  return {
+    cache: new Map(),
+    inFlight: new Map(),
+  };
+}
+
+const defaultStore: SourceStore = createSourceStore();
+const clientStores = new WeakMap<AvatarSupabaseClientLike, SourceStore>();
+const fetcherStores = new WeakMap<AvatarFetcher, SourceStore>();
+
+let globalCacheEpoch = 0;
+const invalidatedUserEpochs = new Map<string, number>();
 let configuredClient: AvatarSupabaseClientLike | null = null;
+
+function getSourceStore(source?: AvatarCacheSource): SourceStore {
+  if (source?.fetcher) {
+    let store = fetcherStores.get(source.fetcher);
+    if (!store) {
+      store = createSourceStore();
+      fetcherStores.set(source.fetcher, store);
+    }
+    return store;
+  }
+
+  if (source?.supabaseClient) {
+    let store = clientStores.get(source.supabaseClient);
+    if (!store) {
+      store = createSourceStore();
+      clientStores.set(source.supabaseClient, store);
+    }
+    return store;
+  }
+
+  return defaultStore;
+}
 
 /**
  * Validates and normalizes an avatar render URL.
@@ -91,6 +136,11 @@ export function normalizeAvatarUrls(partial?: Partial<UserAvatarUrls> | null): U
   };
 }
 
+export function isCompletePreload(partial?: Partial<UserAvatarUrls> | null): boolean {
+  if (!partial) return false;
+  return 'chip' in partial && 'profile' in partial && 'landscape' in partial;
+}
+
 export function mapRowToAvatarUrls(row: AvatarRenderRow | null | undefined): UserAvatarUrls {
   if (!row) return EMPTY_AVATAR_URLS;
   return {
@@ -101,40 +151,48 @@ export function mapRowToAvatarUrls(row: AvatarRenderRow | null | undefined): Use
   };
 }
 
-export function getCachedAvatarUrls(userId: string): UserAvatarUrls | null {
-  const entry = avatarCache.get(userId);
+export function getCachedAvatarUrls(
+  userId: string,
+  source?: AvatarCacheSource
+): UserAvatarUrls | null {
+  const store = getSourceStore(source);
+  const entry = store.cache.get(userId);
   if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    avatarCache.delete(userId);
+
+  const minEpoch = Math.max(globalCacheEpoch, invalidatedUserEpochs.get(userId) ?? 0);
+  if (entry.epoch < minEpoch || Date.now() > entry.expiresAt) {
+    store.cache.delete(userId);
     return null;
   }
   return entry.urls;
 }
 
-export function setCachedAvatarUrls(userId: string, urls: UserAvatarUrls, ttlMs: number): void {
+export function setCachedAvatarUrls(
+  userId: string,
+  urls: UserAvatarUrls,
+  ttlMs: number,
+  source?: AvatarCacheSource
+): void {
   if (ttlMs <= 0) return;
-  if (avatarCache.size >= MAX_CACHE_ENTRIES && !avatarCache.has(userId)) {
-    const oldestKey = avatarCache.keys().next().value;
+  const store = getSourceStore(source);
+  if (store.cache.size >= MAX_CACHE_ENTRIES && !store.cache.has(userId)) {
+    const oldestKey = store.cache.keys().next().value;
     if (oldestKey !== undefined) {
-      avatarCache.delete(oldestKey);
+      store.cache.delete(oldestKey);
     }
   }
-  avatarCache.set(userId, {
+  const currentEpoch = Math.max(globalCacheEpoch, invalidatedUserEpochs.get(userId) ?? 0);
+  store.cache.set(userId, {
     urls,
     expiresAt: Date.now() + ttlMs,
+    epoch: currentEpoch,
   });
 }
 
 export function getInFlightMap(
-  client?: AvatarSupabaseClientLike
+  source?: AvatarCacheSource
 ): Map<string, Promise<UserAvatarUrls>> {
-  if (!client) return defaultInFlight;
-  let map = clientInFlight.get(client);
-  if (!map) {
-    map = new Map();
-    clientInFlight.set(client, map);
-  }
-  return map;
+  return getSourceStore(source).inFlight;
 }
 
 /**
@@ -145,15 +203,31 @@ export function configureAvatarClient(client: AvatarSupabaseClientLike | null): 
 }
 
 /**
- * Clears cached avatar URLs for a specific user, or flushes the entire cache when omitted.
+ * Clears cached avatar URLs for a specific user (across all data sources),
+ * or flushes the entire cache when omitted.
  */
-export function invalidateUserAvatarCache(userId?: string): void {
+export function invalidateUserAvatarCache(userId?: string, source?: AvatarCacheSource): void {
+  if (source) {
+    const store = getSourceStore(source);
+    if (userId) {
+      store.cache.delete(userId);
+      store.inFlight.delete(userId);
+    } else {
+      store.cache.clear();
+      store.inFlight.clear();
+    }
+    return;
+  }
+
   if (userId) {
-    avatarCache.delete(userId);
-    defaultInFlight.delete(userId);
+    defaultStore.cache.delete(userId);
+    defaultStore.inFlight.delete(userId);
+    invalidatedUserEpochs.set(userId, (invalidatedUserEpochs.get(userId) ?? globalCacheEpoch) + 1);
   } else {
-    avatarCache.clear();
-    defaultInFlight.clear();
+    globalCacheEpoch += 1;
+    invalidatedUserEpochs.clear();
+    defaultStore.cache.clear();
+    defaultStore.inFlight.clear();
   }
 }
 
@@ -164,10 +238,11 @@ export function invalidateUserAvatarCache(userId?: string): void {
 export function primeUserAvatarCache(
   userId: string,
   urls: Partial<UserAvatarUrls>,
-  ttlMs: number = DEFAULT_AVATAR_CACHE_TTL_MS
+  ttlMs: number = DEFAULT_AVATAR_CACHE_TTL_MS,
+  source?: AvatarCacheSource
 ): void {
   if (!userId) return;
-  setCachedAvatarUrls(userId, normalizeAvatarUrls(urls), ttlMs);
+  setCachedAvatarUrls(userId, normalizeAvatarUrls(urls), ttlMs, source);
 }
 
 async function resolveDefaultSupabaseClient(): Promise<AvatarSupabaseClientLike | null> {

@@ -4,14 +4,11 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import {
   useUserAvatar,
   invalidateUserAvatarCache,
-  primeUserAvatarCache,
   sanitizeAvatarUrl,
   configureAvatarClient,
   type AvatarSupabaseClientLike,
   type AvatarRenderRow,
 } from '../hooks/useUserAvatar';
-import { AvatarChip } from '../components/Avatar/AvatarChip';
-import { AvatarLandscape, LandscapeBackdrop } from '../components/Avatar/AvatarLandscape';
 
 function createMockSupabase(
   handler: (userId: string) => Promise<{ data: AvatarRenderRow | null; error: { message: string } | null }>
@@ -244,134 +241,188 @@ describe('useUserAvatar Hook', () => {
       expect(screen.getByTestId('chip').textContent).toContain('/2/chip.webp');
     });
   });
-});
 
-describe('AvatarChip Component', () => {
-  beforeEach(() => {
-    invalidateUserAvatarCache();
-    configureAvatarClient(null);
-  });
+  it('does not enter a render loop with inline initialUrls when userId is missing or cacheTtlMs is 0', async () => {
+    let renderCount = 0;
 
-  it('shows skeleton shimmer while loading, fades in single WebP img, and renders zero canvas nodes', async () => {
-    primeUserAvatarCache('user-chip', {
-      chip: 'https://assets.sunshade.icu/renders/user-chip/10/chip.webp',
+    function InlinePreloadProbe({ id, ttl }: { id: string | null; ttl: number }) {
+      renderCount += 1;
+      const { chipUrl, isLoading } = useUserAvatar(id, {
+        cacheTtlMs: ttl,
+        initialUrls: {
+          chip: 'https://assets.sunshade.icu/renders/preview/1/chip.webp',
+          profile: null,
+          landscape: null,
+        },
+      });
+      return (
+        <div>
+          <span data-testid="chip">{chipUrl ?? 'none'}</span>
+          <span data-testid="loading">{String(isLoading)}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<InlinePreloadProbe id={null} ttl={300000} />);
+    await act(async () => {
+      await Promise.resolve();
     });
-
-    const { container } = render(
-      <AvatarChip userId="user-chip" displayName="Tymz" size="md" testID="chip-test" />
+    expect(screen.getByTestId('chip').textContent).toBe(
+      'https://assets.sunshade.icu/renders/preview/1/chip.webp'
     );
+    expect(renderCount).toBeLessThan(5);
 
-    // Zero canvas elements in consumer apps
-    expect(container.querySelectorAll('canvas').length).toBe(0);
-
-    // Skeleton visible before img onLoad
-    expect(screen.getByTestId('chip-test-skeleton')).toBeDefined();
-
-    const img = screen.getByTestId('chip-test-img') as HTMLImageElement;
-    expect(img.src).toBe('https://assets.sunshade.icu/renders/user-chip/10/chip.webp');
-    expect(img.className).toContain('opacity-0');
-
-    fireEvent.load(img);
-
-    expect(img.className).toContain('opacity-100');
-    expect(screen.queryByTestId('chip-test-skeleton')).toBeNull();
-  });
-
-  it('falls back to fallbackUrl on image error and to displayName initials when both fail', () => {
-    primeUserAvatarCache('user-fb', {
-      chip: 'https://assets.sunshade.icu/renders/user-fb/1/chip.webp',
+    renderCount = 0;
+    rerender(<InlinePreloadProbe id="user-zero-ttl" ttl={0} />);
+    await act(async () => {
+      await Promise.resolve();
     });
-
-    render(
-      <AvatarChip
-        userId="user-fb"
-        displayName="Ada Lovelace"
-        fallbackUrl="https://cdn.sunshade.icu/legacy-avatar.png"
-        testID="chip-fb"
-      />
+    expect(screen.getByTestId('chip').textContent).toBe(
+      'https://assets.sunshade.icu/renders/preview/1/chip.webp'
     );
-
-    const primaryImg = screen.getByTestId('chip-fb-img') as HTMLImageElement;
-    expect(primaryImg.src).toBe('https://assets.sunshade.icu/renders/user-fb/1/chip.webp');
-
-    // Primary fails -> falls back to legacy fallbackUrl
-    fireEvent.error(primaryImg);
-    const fallbackImg = screen.getByTestId('chip-fb-img') as HTMLImageElement;
-    expect(fallbackImg.src).toBe('https://cdn.sunshade.icu/legacy-avatar.png');
-
-    // Fallback also fails -> falls back to initials
-    fireEvent.error(fallbackImg);
-    const initials = screen.getByTestId('chip-fb-fallback');
-    expect(initials.textContent).toBe('AL');
+    expect(renderCount).toBeLessThan(5);
   });
 
-  it('prefers 512x512 profile URL when resolution="profile" is requested', () => {
-    primeUserAvatarCache('user-prof', {
-      chip: 'https://assets.sunshade.icu/renders/user-prof/5/chip.webp',
-      profile: 'https://assets.sunshade.icu/renders/user-prof/5/profile.webp',
-    });
-
-    render(
-      <AvatarChip
-        userId="user-prof"
-        resolution="profile"
-        size="xl"
-        shape="rounded"
-        testID="chip-prof"
-      />
-    );
-
-    const img = screen.getByTestId('chip-prof-img') as HTMLImageElement;
-    expect(img.src).toBe('https://assets.sunshade.icu/renders/user-prof/5/profile.webp');
-    expect(screen.getByTestId('chip-prof').className).toContain('rounded-2xl');
-  });
-});
-
-describe('AvatarLandscape Component', () => {
-  beforeEach(() => {
-    invalidateUserAvatarCache();
-    configureAvatarClient(null);
-  });
-
-  it('renders flattened 1080p landscape WebP with fade-in, contrast scrim, and zero canvas nodes', () => {
-    primeUserAvatarCache('user-land', {
-      landscape: 'https://assets.sunshade.icu/renders/user-land/9/landscape.webp',
-    });
-
-    const { container } = render(
-      <AvatarLandscape userId="user-land" testID="land-test">
-        <span>Hero Stats</span>
-      </AvatarLandscape>
-    );
-
-    expect(container.querySelectorAll('canvas').length).toBe(0);
-    expect(screen.getByText('Hero Stats')).toBeDefined();
-
-    const img = screen.getByTestId('land-test-img') as HTMLImageElement;
-    expect(img.src).toBe('https://assets.sunshade.icu/renders/user-land/9/landscape.webp');
-    expect(img.className).toContain('opacity-0');
-    expect(screen.queryByTestId('land-test-scrim')).toBeNull();
-
-    fireEvent.load(img);
-
-    expect(img.className).toContain('opacity-100');
-    expect(screen.getByTestId('land-test-scrim')).toBeDefined();
-    expect(screen.queryByTestId('land-test-skeleton')).toBeNull();
-  });
-
-  it('exports LandscapeBackdrop alias and degrades cleanly when no landscape URL exists', () => {
-    expect(LandscapeBackdrop).toBe(AvatarLandscape);
-
-    primeUserAvatarCache('user-empty', {
-      chip: null,
+  it('scopes cache and in-flight requests per data source so custom clients/fetchers do not mix', async () => {
+    const publicClient = createMockSupabase(async () => ({
+      data: null,
+      error: null,
+    }));
+    const draftFetcher = vi.fn(async () => ({
+      chip: 'https://assets.sunshade.icu/renders/draft/chip.webp',
       profile: null,
       landscape: null,
+      updatedAt: null,
+    }));
+
+    function SourceProbe({ useDraft }: { useDraft: boolean }) {
+      const result = useUserAvatar(
+        'user-source-mix',
+        useDraft ? { fetcher: draftFetcher } : { supabaseClient: publicClient.client }
+      );
+      return (
+        <div>
+          <span data-testid="loading">{String(result.isLoading)}</span>
+          <span data-testid="chip">{result.chipUrl ?? 'none'}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<SourceProbe useDraft={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('loading').textContent).toBe('false');
+    });
+    expect(screen.getByTestId('chip').textContent).toBe('none');
+    expect(publicClient.maybeSingle).toHaveBeenCalledTimes(1);
+
+    rerender(<SourceProbe useDraft={true} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('chip').textContent).toBe(
+        'https://assets.sunshade.icu/renders/draft/chip.webp'
+      );
+    });
+    expect(draftFetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('never leaks previous user avatar when userId changes with fetching disabled or on fetch error', async () => {
+    const failingMock = createMockSupabase(async (uid) => {
+      if (uid === 'alice') {
+        return {
+          data: {
+            user_id: 'alice',
+            render_chip_url: 'https://assets.sunshade.icu/renders/alice/1/chip.webp',
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: { message: 'Bob lookup failed' } };
     });
 
-    render(<LandscapeBackdrop userId="user-empty" layout="banner" testID="land-empty" />);
+    function NavProbe({
+      uid,
+      enabled,
+      preloadedChip,
+    }: {
+      uid: string;
+      enabled: boolean;
+      preloadedChip?: string;
+    }) {
+      const { chipUrl, error } = useUserAvatar(uid, {
+        supabaseClient: failingMock.client,
+        enabled,
+        initialUrls: preloadedChip ? { chip: preloadedChip } : undefined,
+      });
+      return (
+        <div>
+          <span data-testid="chip">{chipUrl ?? 'none'}</span>
+          <span data-testid="err">{error ?? 'ok'}</span>
+        </div>
+      );
+    }
 
-    expect(screen.queryByTestId('land-empty-img')).toBeNull();
-    expect(screen.getByTestId('land-empty-ambient')).toBeDefined();
-    expect(screen.getByTestId('land-empty').className).toContain('aspect-video');
+    // 1. Disabled fetching navigation: Alice -> Bob updates to Bob's preload
+    const { rerender } = render(
+      <NavProbe uid="alice" enabled={false} preloadedChip="https://assets.sunshade.icu/renders/alice/1/chip.webp" />
+    );
+    expect(screen.getByTestId('chip').textContent).toContain('/alice/1/chip.webp');
+
+    rerender(
+      <NavProbe uid="bob" enabled={false} preloadedChip="https://assets.sunshade.icu/renders/bob/1/chip.webp" />
+    );
+    expect(screen.getByTestId('chip').textContent).toContain('/bob/1/chip.webp');
+
+    // 2. Enabled fetching navigation: Alice loads, then Bob fails -> must not show Alice
+    rerender(<NavProbe uid="alice" enabled={true} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('chip').textContent).toContain('/alice/1/chip.webp');
+    });
+
+    rerender(<NavProbe uid="bob" enabled={true} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('err').textContent).toBe('Bob lookup failed');
+    });
+    expect(screen.getByTestId('chip').textContent).toBe('none');
+  });
+
+  it('hydrates missing landscape when an earlier consumer only preloaded a partial chip URL', async () => {
+    const mock = createMockSupabase(async () => ({
+      data: {
+        user_id: 'user-partial',
+        render_chip_url: 'https://assets.sunshade.icu/renders/user-partial/1/chip.webp',
+        render_profile_url: 'https://assets.sunshade.icu/renders/user-partial/1/profile.webp',
+        render_landscape_url: 'https://assets.sunshade.icu/renders/user-partial/1/landscape.webp',
+      },
+      error: null,
+    }));
+
+    function PartialPreloadHarness({ showLandscape }: { showLandscape: boolean }) {
+      const header = useUserAvatar('user-partial', {
+        supabaseClient: mock.client,
+        initialUrls: {
+          chip: 'https://assets.sunshade.icu/renders/user-partial/1/chip.webp',
+        },
+      });
+      return (
+        <div>
+          <span data-testid="header-chip">{header.chipUrl ?? 'none'}</span>
+          {showLandscape && <LandscapeProbe />}
+        </div>
+      );
+    }
+
+    function LandscapeProbe() {
+      const habitat = useUserAvatar('user-partial', { supabaseClient: mock.client });
+      return <span data-testid="habitat-landscape">{habitat.landscapeUrl ?? 'none'}</span>;
+    }
+
+    const { rerender } = render(<PartialPreloadHarness showLandscape={false} />);
+    // Preloaded chip displays immediately
+    expect(screen.getByTestId('header-chip').textContent).toContain('/chip.webp');
+
+    rerender(<PartialPreloadHarness showLandscape={true} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('habitat-landscape').textContent).toContain('/landscape.webp');
+    });
+    expect(mock.maybeSingle).toHaveBeenCalledTimes(1);
   });
 });

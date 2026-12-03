@@ -1,16 +1,20 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   EMPTY_AVATAR_URLS,
   DEFAULT_AVATAR_CACHE_TTL_MS,
+  sanitizeAvatarUrl,
   normalizeAvatarUrls,
+  isCompletePreload,
   getCachedAvatarUrls,
   setCachedAvatarUrls,
   getInFlightMap,
   fetchAvatarFromSupabase,
   type UserAvatarUrls,
   type AvatarSupabaseClientLike,
+  type AvatarFetcher,
+  type AvatarCacheSource,
 } from './avatarCache';
 
 export {
@@ -22,13 +26,15 @@ export {
   type UserAvatarUrls,
   type AvatarRenderRow,
   type AvatarSupabaseClientLike,
+  type AvatarFetcher,
+  type AvatarCacheSource,
 } from './avatarCache';
 
 export interface UseUserAvatarOptions {
   /** Optional Supabase client override (defaults to configured client or lazy @digitalcanopy/supabase). */
   supabaseClient?: AvatarSupabaseClientLike;
   /** Optional custom fetcher override (useful for API routes or testing). */
-  fetcher?: (userId: string) => Promise<UserAvatarUrls | null>;
+  fetcher?: AvatarFetcher;
   /** In-memory cache TTL in milliseconds (default: 5 minutes). */
   cacheTtlMs?: number;
   /** Disable network fetching when false (default: true). */
@@ -48,12 +54,21 @@ export interface UseUserAvatarResult {
   profileUrl: string | null;
   /** Convenience alias for `urls.landscape` (1920×1080 WebP). */
   landscapeUrl: string | null;
-  /** True while fetching with no cached entry available yet. */
+  /** True while fetching with no cached entry or preloaded URLs available yet. */
   isLoading: boolean;
   /** Error message if the fetch failed, or null. */
   error: string | null;
   /** Force a fresh fetch bypassing the in-memory cache. */
   refetch: () => Promise<void>;
+}
+
+interface ScopedAvatarState {
+  userId: string;
+  sourceKey: AvatarCacheSource;
+  urls: UserAvatarUrls;
+  hasFetched: boolean;
+  isLoading: boolean;
+  error: string | null;
 }
 
 /**
@@ -62,7 +77,9 @@ export interface UseUserAvatarResult {
  *
  * Features:
  * - Zero canvas dependencies or raw layer assets.
- * - Bounded in-memory TTL cache + in-flight request deduplication across mounted cards.
+ * - Source-scoped bounded TTL cache + in-flight request deduplication across mounted cards.
+ * - Safe partial preloads: displays preloaded fields immediately while hydrating omitted fields
+ *   in the background without poisoning the shared cache.
  * - Optional focus revalidation so avatars edited in avatar.sunshade.icu sync seamlessly.
  */
 export function useUserAvatar(
@@ -79,36 +96,50 @@ export function useUserAvatar(
   } = options;
 
   const trimmedId = typeof userId === 'string' ? userId.trim() : '';
-  const hasInitial = Boolean(
-    initialUrls && (initialUrls.chip || initialUrls.profile || initialUrls.landscape)
+
+  // Extract primitive preload fields so inline object literals never cause render loops
+  const initChip = sanitizeAvatarUrl(initialUrls?.chip);
+  const initProfile = sanitizeAvatarUrl(initialUrls?.profile);
+  const initLandscape = sanitizeAvatarUrl(initialUrls?.landscape);
+  const initUpdatedAt =
+    typeof initialUrls?.updatedAt === 'string' && initialUrls.updatedAt.trim()
+      ? initialUrls.updatedAt
+      : null;
+  const hasAnyPreload = Boolean(initChip || initProfile || initLandscape);
+  const preloadIsComplete = isCompletePreload(initialUrls);
+
+  const preloadUrls = useMemo<UserAvatarUrls>(() => {
+    if (!hasAnyPreload && !preloadIsComplete) return EMPTY_AVATAR_URLS;
+    return {
+      chip: initChip,
+      profile: initProfile,
+      landscape: initLandscape,
+      updatedAt: initUpdatedAt,
+    };
+  }, [hasAnyPreload, preloadIsComplete, initChip, initProfile, initLandscape, initUpdatedAt]);
+
+  const source = useMemo<AvatarCacheSource>(
+    () => ({ supabaseClient, fetcher }),
+    [supabaseClient, fetcher]
   );
 
-  const [urls, setUrls] = useState<UserAvatarUrls>(() => {
-    if (!trimmedId) return hasInitial ? normalizeAvatarUrls(initialUrls) : EMPTY_AVATAR_URLS;
-    const cached = getCachedAvatarUrls(trimmedId);
-    if (cached) return cached;
-    if (hasInitial) return normalizeAvatarUrls(initialUrls);
-    return EMPTY_AVATAR_URLS;
-  });
+  const cachedForUser = trimmedId ? getCachedAvatarUrls(trimmedId, source) : null;
 
-  const [isLoading, setIsLoading] = useState<boolean>(() => {
-    if (!enabled || !trimmedId) return false;
-    if (getCachedAvatarUrls(trimmedId)) return false;
-    return !hasInitial;
-  });
-
-  const [error, setError] = useState<string | null>(null);
-
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
-
-  const clientRef = useRef(supabaseClient);
-  clientRef.current = supabaseClient;
+  const [state, setState] = useState<ScopedAvatarState>(() => ({
+    userId: trimmedId,
+    sourceKey: source,
+    urls: cachedForUser ?? (hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS),
+    hasFetched: Boolean(cachedForUser),
+    isLoading: Boolean(enabled && trimmedId && !cachedForUser && !hasAnyPreload),
+    error: null,
+  }));
 
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const activeUserIdRef = useRef(trimmedId);
   activeUserIdRef.current = trimmedId;
+  const activeSourceRef = useRef(source);
+  activeSourceRef.current = source;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -118,46 +149,66 @@ export function useUserAvatar(
   }, []);
 
   const loadAvatar = useCallback(
-    async (bypassCache: boolean): Promise<void> => {
+    async (bypassCache: boolean, silentBackground: boolean): Promise<void> => {
       if (!trimmedId || !enabled) {
-        if (mountedRef.current) {
-          setIsLoading(false);
-        }
         return;
       }
 
       const seq = ++requestSeqRef.current;
 
       if (!bypassCache) {
-        const cached = getCachedAvatarUrls(trimmedId);
+        const cached = getCachedAvatarUrls(trimmedId, source);
         if (cached) {
-          if (mountedRef.current && activeUserIdRef.current === trimmedId) {
-            setUrls(cached);
-            setError(null);
-            setIsLoading(false);
+          if (
+            mountedRef.current &&
+            activeUserIdRef.current === trimmedId &&
+            activeSourceRef.current === source
+          ) {
+            setState({
+              userId: trimmedId,
+              sourceKey: source,
+              urls: cached,
+              hasFetched: true,
+              isLoading: false,
+              error: null,
+            });
           }
           return;
         }
       }
 
-      if (mountedRef.current && activeUserIdRef.current === trimmedId) {
-        setError(null);
-        if (!bypassCache) {
-          setIsLoading(true);
-        }
+      if (
+        mountedRef.current &&
+        activeUserIdRef.current === trimmedId &&
+        activeSourceRef.current === source
+      ) {
+        setState((prev) => {
+          const sameContext = prev.userId === trimmedId && prev.sourceKey === source;
+          const fallbackUrls = sameContext
+            ? prev.urls
+            : hasAnyPreload
+              ? preloadUrls
+              : EMPTY_AVATAR_URLS;
+          return {
+            userId: trimmedId,
+            sourceKey: source,
+            urls: fallbackUrls,
+            hasFetched: sameContext ? prev.hasFetched : false,
+            isLoading: silentBackground ? false : !bypassCache,
+            error: null,
+          };
+        });
       }
 
-      const activeClient = clientRef.current;
-      const targetInFlightMap = !bypassCache && !fetcherRef.current ? getInFlightMap(activeClient) : null;
+      const targetInFlightMap = !bypassCache ? getInFlightMap(source) : null;
       let request = targetInFlightMap?.get(trimmedId);
 
       if (!request) {
         request = (async () => {
-          const customFetcher = fetcherRef.current;
-          const result = customFetcher
-            ? normalizeAvatarUrls(await customFetcher(trimmedId))
-            : await fetchAvatarFromSupabase(trimmedId, activeClient);
-          setCachedAvatarUrls(trimmedId, result, cacheTtlMs);
+          const result = source.fetcher
+            ? normalizeAvatarUrls(await source.fetcher(trimmedId))
+            : await fetchAvatarFromSupabase(trimmedId, source.supabaseClient);
+          setCachedAvatarUrls(trimmedId, result, cacheTtlMs, source);
           return result;
         })();
 
@@ -179,54 +230,73 @@ export function useUserAvatar(
 
       try {
         const resolved = await request;
-        if (mountedRef.current && activeUserIdRef.current === trimmedId && requestSeqRef.current === seq) {
-          setUrls(resolved);
-          setError(null);
-          setIsLoading(false);
+        if (
+          mountedRef.current &&
+          activeUserIdRef.current === trimmedId &&
+          activeSourceRef.current === source &&
+          requestSeqRef.current === seq
+        ) {
+          setState({
+            userId: trimmedId,
+            sourceKey: source,
+            urls: resolved,
+            hasFetched: true,
+            isLoading: false,
+            error: null,
+          });
         }
       } catch (err: unknown) {
-        if (mountedRef.current && activeUserIdRef.current === trimmedId && requestSeqRef.current === seq) {
+        if (
+          mountedRef.current &&
+          activeUserIdRef.current === trimmedId &&
+          activeSourceRef.current === source &&
+          requestSeqRef.current === seq
+        ) {
           const msg = err instanceof Error ? err.message : 'Unable to load user avatar.';
-          setError(msg);
-          setIsLoading(false);
+          setState((prev) => {
+            const sameContext = prev.userId === trimmedId && prev.sourceKey === source;
+            return {
+              userId: trimmedId,
+              sourceKey: source,
+              urls: sameContext ? prev.urls : hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS,
+              hasFetched: sameContext ? prev.hasFetched : false,
+              isLoading: false,
+              error: msg,
+            };
+          });
         }
       }
     },
-    [trimmedId, enabled, cacheTtlMs]
+    [trimmedId, enabled, cacheTtlMs, source, hasAnyPreload, preloadUrls]
   );
 
   useEffect(() => {
-    if (!trimmedId) {
-      setUrls(hasInitial ? normalizeAvatarUrls(initialUrls) : EMPTY_AVATAR_URLS);
-      setIsLoading(false);
-      setError(null);
+    if (!trimmedId || !enabled) {
       return;
     }
 
-    if (!enabled) {
-      setIsLoading(false);
-      return;
-    }
-
-    const cached = getCachedAvatarUrls(trimmedId);
+    const cached = getCachedAvatarUrls(trimmedId, source);
     if (cached) {
-      setUrls(cached);
-      setIsLoading(false);
-      setError(null);
+      setState({
+        userId: trimmedId,
+        sourceKey: source,
+        urls: cached,
+        hasFetched: true,
+        isLoading: false,
+        error: null,
+      });
       return;
     }
 
-    if (hasInitial) {
-      const normalized = normalizeAvatarUrls(initialUrls);
-      setCachedAvatarUrls(trimmedId, normalized, cacheTtlMs);
-      setUrls(normalized);
-      setIsLoading(false);
-      setError(null);
+    // Complete preload satisfies all fields without needing a network request
+    if (preloadIsComplete) {
+      setCachedAvatarUrls(trimmedId, preloadUrls, cacheTtlMs, source);
       return;
     }
 
-    void loadAvatar(false);
-  }, [trimmedId, enabled, hasInitial, initialUrls, cacheTtlMs, loadAvatar]);
+    // Partial preload displays immediately (silentBackground = true) while hydrating missing fields
+    void loadAvatar(false, hasAnyPreload);
+  }, [trimmedId, enabled, source, preloadIsComplete, hasAnyPreload, preloadUrls, cacheTtlMs, loadAvatar]);
 
   useEffect(() => {
     if (!revalidateOnFocus || !trimmedId || !enabled || typeof window === 'undefined') {
@@ -237,7 +307,7 @@ export function useUserAvatar(
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
-      void loadAvatar(true);
+      void loadAvatar(true, true);
     };
 
     window.addEventListener('focus', handleFocus);
@@ -249,16 +319,51 @@ export function useUserAvatar(
   }, [revalidateOnFocus, trimmedId, enabled, loadAvatar]);
 
   const refetch = useCallback(async () => {
-    await loadAvatar(true);
+    await loadAvatar(true, false);
   }, [loadAvatar]);
 
+  // Derive scoped output synchronously so navigating between users or disabling fetching
+  // NEVER leaks the previous user's avatar or error, and inline initialUrls never loop.
+  const stateMatchesCurrent = state.userId === trimmedId && state.sourceKey === source;
+
+  let resolvedUrls: UserAvatarUrls;
+  let resolvedLoading: boolean;
+  let resolvedError: string | null;
+
+  if (!trimmedId) {
+    resolvedUrls = hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS;
+    resolvedLoading = false;
+    resolvedError = null;
+  } else if (!enabled) {
+    resolvedUrls =
+      cachedForUser ??
+      (stateMatchesCurrent && state.hasFetched
+        ? state.urls
+        : hasAnyPreload
+          ? preloadUrls
+          : EMPTY_AVATAR_URLS);
+    resolvedLoading = false;
+    resolvedError = null;
+  } else if (stateMatchesCurrent) {
+    // Merge preloaded values if fetch hasn't completed yet
+    resolvedUrls = state.hasFetched
+      ? state.urls
+      : cachedForUser ?? (hasAnyPreload ? preloadUrls : state.urls);
+    resolvedLoading = state.isLoading && !cachedForUser && !hasAnyPreload;
+    resolvedError = state.error;
+  } else {
+    resolvedUrls = cachedForUser ?? (hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS);
+    resolvedLoading = !cachedForUser && !hasAnyPreload && !preloadIsComplete;
+    resolvedError = null;
+  }
+
   return {
-    urls,
-    chipUrl: urls.chip,
-    profileUrl: urls.profile,
-    landscapeUrl: urls.landscape,
-    isLoading,
-    error,
+    urls: resolvedUrls,
+    chipUrl: resolvedUrls.chip,
+    profileUrl: resolvedUrls.profile,
+    landscapeUrl: resolvedUrls.landscape,
+    isLoading: resolvedLoading,
+    error: resolvedError,
     refetch,
   };
 }
