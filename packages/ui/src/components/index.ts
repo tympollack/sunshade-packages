@@ -28,3 +28,4 @@ export * from './Skeleton';
 export * from './DataTable';
 export * from './Sparkline';
 export * from './AppShell';
+export * from './Avatar';
