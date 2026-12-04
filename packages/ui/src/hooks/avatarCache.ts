@@ -75,11 +75,13 @@ function createSourceStore(): SourceStore {
   };
 }
 
-const defaultStore: SourceStore = createSourceStore();
+let defaultStore: SourceStore = createSourceStore();
 const clientStores = new WeakMap<AvatarSupabaseClientLike, SourceStore>();
 const fetcherStores = new WeakMap<AvatarFetcher, SourceStore>();
 
+let nextEpoch = 0;
 let globalCacheEpoch = 0;
+let defaultClientGen = 0;
 const invalidatedUserEpochs = new Map<string, number>();
 let configuredClient: AvatarSupabaseClientLike | null = null;
 
@@ -167,21 +169,42 @@ export function getCachedAvatarUrls(
   return entry.urls;
 }
 
+export function getCacheWriteToken(userId: string, source?: AvatarCacheSource): {
+  store: SourceStore;
+  epoch: number;
+  clientGen: number;
+} {
+  return {
+    store: getSourceStore(source),
+    epoch: Math.max(globalCacheEpoch, invalidatedUserEpochs.get(userId) ?? 0),
+    clientGen: defaultClientGen,
+  };
+}
+
 export function setCachedAvatarUrls(
   userId: string,
   urls: UserAvatarUrls,
   ttlMs: number,
-  source?: AvatarCacheSource
+  source?: AvatarCacheSource,
+  writeToken?: { store: SourceStore; epoch: number; clientGen: number }
 ): void {
   if (ttlMs <= 0) return;
+  const currentEpoch = Math.max(globalCacheEpoch, invalidatedUserEpochs.get(userId) ?? 0);
   const store = getSourceStore(source);
+  if (writeToken) {
+    if (writeToken.store !== store || writeToken.epoch < currentEpoch) {
+      return;
+    }
+    if (!source?.fetcher && !source?.supabaseClient && writeToken.clientGen !== defaultClientGen) {
+      return;
+    }
+  }
   if (store.cache.size >= MAX_CACHE_ENTRIES && !store.cache.has(userId)) {
     const oldestKey = store.cache.keys().next().value;
     if (oldestKey !== undefined) {
       store.cache.delete(oldestKey);
     }
   }
-  const currentEpoch = Math.max(globalCacheEpoch, invalidatedUserEpochs.get(userId) ?? 0);
   store.cache.set(userId, {
     urls,
     expiresAt: Date.now() + ttlMs,
@@ -197,9 +220,14 @@ export function getInFlightMap(
 
 /**
  * Registers a default Supabase client for `useUserAvatar` across the host application.
+ * Clears the default cache and in-flight requests whenever the registered client changes
+ * so newly mounted consumers do not receive stale renders from the prior client.
  */
 export function configureAvatarClient(client: AvatarSupabaseClientLike | null): void {
+  if (configuredClient === client) return;
   configuredClient = client;
+  defaultClientGen += 1;
+  defaultStore = createSourceStore();
 }
 
 /**
@@ -222,9 +250,9 @@ export function invalidateUserAvatarCache(userId?: string, source?: AvatarCacheS
   if (userId) {
     defaultStore.cache.delete(userId);
     defaultStore.inFlight.delete(userId);
-    invalidatedUserEpochs.set(userId, (invalidatedUserEpochs.get(userId) ?? globalCacheEpoch) + 1);
+    invalidatedUserEpochs.set(userId, ++nextEpoch);
   } else {
-    globalCacheEpoch += 1;
+    globalCacheEpoch = ++nextEpoch;
     invalidatedUserEpochs.clear();
     defaultStore.cache.clear();
     defaultStore.inFlight.clear();

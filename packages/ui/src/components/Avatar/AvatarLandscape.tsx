@@ -79,11 +79,14 @@ export function AvatarLandscape({
     setFallbackFailed(false);
   }, [safeFallbackUrl]);
 
+  const distinctFallbackUrl =
+    safeFallbackUrl && safeFallbackUrl !== primaryUrl ? safeFallbackUrl : null;
+
   const activeSrc =
     primaryUrl && !primaryFailed
       ? primaryUrl
-      : safeFallbackUrl && !fallbackFailed
-        ? safeFallbackUrl
+      : distinctFallbackUrl && !fallbackFailed
+        ? distinctFallbackUrl
         : null;
 
   useEffect(() => {
@@ -103,7 +106,8 @@ export function AvatarLandscape({
     setImageLoaded(false);
     if (activeSrc === primaryUrl && primaryUrl) {
       setPrimaryFailed(true);
-    } else if (activeSrc === safeFallbackUrl && safeFallbackUrl) {
+    }
+    if (activeSrc === safeFallbackUrl && safeFallbackUrl) {
       setFallbackFailed(true);
     }
   };

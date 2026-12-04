@@ -8,6 +8,7 @@ import {
   normalizeAvatarUrls,
   isCompletePreload,
   getCachedAvatarUrls,
+  getCacheWriteToken,
   setCachedAvatarUrls,
   getInFlightMap,
   fetchAvatarFromSupabase,
@@ -130,7 +131,7 @@ export function useUserAvatar(
     sourceKey: source,
     urls: cachedForUser ?? (hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS),
     hasFetched: Boolean(cachedForUser),
-    isLoading: Boolean(enabled && trimmedId && !cachedForUser && !hasAnyPreload),
+    isLoading: Boolean(enabled && trimmedId && !cachedForUser && !hasAnyPreload && !preloadIsComplete),
     error: null,
   }));
 
@@ -204,11 +205,12 @@ export function useUserAvatar(
       let request = targetInFlightMap?.get(trimmedId);
 
       if (!request) {
+        const writeToken = getCacheWriteToken(trimmedId, source);
         request = (async () => {
           const result = source.fetcher
             ? normalizeAvatarUrls(await source.fetcher(trimmedId))
             : await fetchAvatarFromSupabase(trimmedId, source.supabaseClient);
-          setCachedAvatarUrls(trimmedId, result, cacheTtlMs, source);
+          setCachedAvatarUrls(trimmedId, result, cacheTtlMs, source, writeToken);
           return result;
         })();
 
@@ -349,7 +351,7 @@ export function useUserAvatar(
     resolvedUrls = state.hasFetched
       ? state.urls
       : cachedForUser ?? (hasAnyPreload ? preloadUrls : state.urls);
-    resolvedLoading = state.isLoading && !cachedForUser && !hasAnyPreload;
+    resolvedLoading = state.isLoading && !cachedForUser && !hasAnyPreload && !preloadIsComplete;
     resolvedError = state.error;
   } else {
     resolvedUrls = cachedForUser ?? (hasAnyPreload ? preloadUrls : EMPTY_AVATAR_URLS);

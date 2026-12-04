@@ -83,6 +83,24 @@ describe('AvatarChip Component', () => {
     expect(img.src).toBe('https://assets.sunshade.icu/renders/user-prof/5/profile.webp');
     expect(screen.getByTestId('chip-prof').className).toContain('rounded-2xl');
   });
+
+  it('falls back to initials when src and fallbackUrl share the same broken URL', () => {
+    const brokenUrl = 'https://assets.sunshade.icu/renders/deleted/chip.webp';
+    render(
+      <AvatarChip
+        src={brokenUrl}
+        fallbackUrl={brokenUrl}
+        displayName="Grace Hopper"
+        testID="chip-same-url"
+      />
+    );
+
+    const img = screen.getByTestId('chip-same-url-img') as HTMLImageElement;
+    fireEvent.error(img);
+
+    expect(screen.queryByTestId('chip-same-url-img')).toBeNull();
+    expect(screen.getByTestId('chip-same-url-fallback').textContent).toBe('GH');
+  });
 });
 
 describe('AvatarLandscape Component', () => {
@@ -131,5 +149,23 @@ describe('AvatarLandscape Component', () => {
     expect(screen.queryByTestId('land-empty-img')).toBeNull();
     expect(screen.getByTestId('land-empty-ambient')).toBeDefined();
     expect(screen.getByTestId('land-empty').className).toContain('aspect-video');
+  });
+
+  it('falls back to ambient backdrop when src and fallbackUrl share the same broken URL', () => {
+    const brokenUrl = 'https://assets.sunshade.icu/renders/deleted/landscape.webp';
+    render(
+      <AvatarLandscape
+        src={brokenUrl}
+        fallbackUrl={brokenUrl}
+        testID="land-same-url"
+      />
+    );
+
+    const img = screen.getByTestId('land-same-url-img') as HTMLImageElement;
+    fireEvent.error(img);
+
+    expect(screen.queryByTestId('land-same-url-img')).toBeNull();
+    expect(screen.queryByTestId('land-same-url-skeleton')).toBeNull();
+    expect(screen.getByTestId('land-same-url-ambient')).toBeDefined();
   });
 });
