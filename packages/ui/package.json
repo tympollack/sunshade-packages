@@ -29,6 +29,10 @@
       "types": "./src/components/index.ts",
       "default": "./src/components/index.ts"
     },
+    "./hooks": {
+      "types": "./src/hooks/index.ts",
+      "default": "./src/hooks/index.ts"
+    },
     "./fonts": {
       "types": "./src/fonts/index.ts",
       "default": "./src/fonts/index.ts"
