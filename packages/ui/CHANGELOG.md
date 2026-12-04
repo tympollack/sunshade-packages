@@ -1,5 +1,11 @@
 # @digitalcanopy/ui
 
+## 0.3.0
+
+### Minor Changes
+
+- af08f0d: Add lightweight pre-rendered avatar consumption primitives (`useUserAvatar`, `AvatarChip`, and `AvatarLandscape` / `LandscapeBackdrop`) backed by `hub.user_avatar_renders` with in-memory TTL caching, in-flight request deduplication, skeleton shimmers, and zero canvas dependencies.
+
 ## 0.2.0
 
 ### Minor Changes
