@@ -1,6 +1,6 @@
 {
   "name": "@digitalcanopy/analytics",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cookieless, transport-agnostic analytics client for SunShade public experiences",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
