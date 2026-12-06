@@ -214,7 +214,6 @@ describe('@digitalcanopy/health Supabase ping & route handler', () => {
           INTERNAL_HEALTH_TOKEN: 'secret-health-token',
           SUPABASE_URL: 'https://db.example.supabase.co',
         },
-        includeGatewayCheck: true,
         supabase: {
           fetchImpl: (async () => new Response(null, { status: 200 })) as unknown as typeof fetch,
         },
@@ -256,7 +255,6 @@ describe('@digitalcanopy/health Supabase ping & route handler', () => {
         },
         checks: {
           database: { status: 'up' },
-          gateway: { status: 'up' },
           ledger: { status: 'up', latencyMs: 2 },
         },
       });
@@ -311,5 +309,40 @@ describe('@digitalcanopy/health Supabase ping & route handler', () => {
     const unhealthyRes = await unhealthyHandler(new Request('http://localhost/api/health'));
     expect(unhealthyRes.status).toBe(503);
     expect((await unhealthyRes.json()).status).toBe('unhealthy');
+  });
+
+  it('omits database check when Supabase is not configured', async () => {
+    const handler = createHealthRouteHandler({
+      appId: 'static-app',
+      displayName: 'Static App',
+      env: {},
+    });
+
+    const res = await handler(new Request('http://localhost/api/health'));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe('healthy');
+    expect(body.checks).toBeUndefined();
+  });
+
+  it('returns 503 when a critical custom check via getChecks is down', async () => {
+    const handler = createHealthRouteHandler({
+      appId: 'gateway-app',
+      displayName: 'Gateway App',
+      env: {},
+      supabase: false,
+      criticalChecks: ['gateway'],
+      getChecks: () => ({
+        gateway: { status: 'down', latencyMs: 12 },
+      }),
+    });
+
+    const res = await handler(new Request('http://localhost/api/health'));
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.status).toBe('unhealthy');
+    expect(body.checks).toEqual({
+      gateway: { status: 'down', latencyMs: 12 },
+    });
   });
 });

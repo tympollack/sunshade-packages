@@ -10,7 +10,6 @@ import { createHealthRouteHandler } from '@digitalcanopy/health';
 export const GET = createHealthRouteHandler({
   appId: 'cozy',
   displayName: 'Cozy Social',
-  includeGatewayCheck: false,
   getChecks: async ({ baseChecks }) => ({
     ledger: { status: 'up', latencyMs: Math.max(1, Math.round((baseChecks.database?.latencyMs ?? 1) * 0.2)) },
   }),

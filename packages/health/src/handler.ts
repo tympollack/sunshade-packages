@@ -127,19 +127,12 @@ export async function buildHealthPayload(
   if (options.supabase !== false) {
     const supabaseOpts = typeof options.supabase === 'object' ? options.supabase : {};
     const dbPing = await pingSupabase({ env, ...supabaseOpts });
-    baseChecks.database = {
-      status: dbPing.status,
-      latencyMs: dbPing.latencyMs,
-    };
-  }
-
-  if (options.includeGatewayCheck) {
-    const gatewayName = options.gatewayCheckName || 'gateway';
-    const dbLatency = baseChecks.database?.latencyMs ?? 1;
-    baseChecks[gatewayName] = {
-      status: 'up',
-      latencyMs: Math.max(1, Math.round(dbLatency)),
-    };
+    if (dbPing.configured) {
+      baseChecks.database = {
+        status: dbPing.status,
+        latencyMs: dbPing.latencyMs,
+      };
+    }
   }
 
   const baseCtx: Omit<HealthHandlerContext, 'checks'> = {

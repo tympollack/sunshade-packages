@@ -111,8 +111,6 @@ export interface HealthRouteHandlerOptions {
   internalToken?: string;
   publicMetrics?: boolean;
   includeSystemMetrics?: boolean;
-  includeGatewayCheck?: boolean;
-  gatewayCheckName?: string;
   supabase?: boolean | SupabasePingOptions;
   criticalChecks?: string[];
   unhealthyHttpStatus?: number;
