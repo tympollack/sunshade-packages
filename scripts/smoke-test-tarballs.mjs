@@ -61,6 +61,7 @@ try {
 
   packAndExtract('packages/links', '@digitalcanopy', 'links');
   packAndExtract('packages/cadence', '@digitalcanopy', 'cadence');
+  packAndExtract('packages/health', '@digitalcanopy', 'health');
 
   const consumerCjs = path.join(tmpDir, 'consumer.cjs');
   fs.writeFileSync(consumerCjs, '');
@@ -147,6 +148,8 @@ try {
     import * as cadenceCore from '@digitalcanopy/cadence/core';
     import * as cadenceWidgets from '@digitalcanopy/cadence/widgets';
     import * as cadenceAdapters from '@digitalcanopy/cadence/adapters';
+    import * as healthRoot from '@digitalcanopy/health';
+    import * as healthCli from '@digitalcanopy/health/cli';
 
     const defaultClientKey = Symbol.for('@digitalcanopy/links/defaultClient');
     delete globalThis[defaultClientKey];
@@ -182,12 +185,43 @@ try {
     });
     assert.ok(cadenceWidgets.getWidgetById('esm-smoke-widget'));
     cadenceRoot.resetWidgetRegistry(true);
+
+    // Verify @digitalcanopy/health ESM imports
+    assert.equal(typeof healthRoot.createHealthRouteHandler, 'function');
+    assert.equal(typeof healthRoot.resolveBuildMetadata, 'function');
+    assert.equal(typeof healthRoot.pingSupabase, 'function');
+    assert.equal(typeof healthCli.main, 'function');
   `;
   const consumerMjs = path.join(tmpDir, 'consumer.mjs');
   fs.writeFileSync(consumerMjs, esmScript);
   execFileSync(process.execPath, [consumerMjs], { stdio: 'pipe' });
 
-  console.log('✓ @digitalcanopy/links & @digitalcanopy/cadence tarball smoke test passed (plain Node CJS + ESM)');
+  // 4. Verify @digitalcanopy/health CJS & CLI binary execution
+  const healthRoot = requireFromTmp('@digitalcanopy/health');
+  assert.equal(typeof healthRoot.createHealthRouteHandler, 'function');
+  const healthCliOut = path.join(tmpDir, 'health-smoke.json');
+  const healthCliBin = path.join(tmpDir, 'node_modules', '@digitalcanopy', 'health', 'dist', 'cli.js');
+  execFileSync(
+    process.execPath,
+    [
+      healthCliBin,
+      '--app-id',
+      'smoke-app',
+      '--out',
+      healthCliOut,
+      '--sha',
+      '1234567890abcdef',
+      '--branch',
+      'staging',
+      '--no-git',
+    ],
+    { stdio: 'pipe' }
+  );
+  const emittedHealth = JSON.parse(fs.readFileSync(healthCliOut, 'utf8'));
+  assert.equal(emittedHealth.appId, 'smoke-app');
+  assert.equal(emittedHealth.build.shortSha, '1234567');
+
+  console.log('✓ @digitalcanopy/links, @digitalcanopy/cadence & @digitalcanopy/health tarball smoke test passed (plain Node CJS + ESM + CLI)');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
