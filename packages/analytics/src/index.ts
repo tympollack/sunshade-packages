@@ -4,8 +4,11 @@
  *
  * The client never reads or writes cookies, localStorage, sessionStorage,
  * user identifiers, IP addresses, or browser fingerprints. Events are batched
- * in memory and sent to a caller-provided JSON endpoint.
+ * in memory (with optional IndexedDB offline buffering) and sent to a
+ * caller-provided JSON endpoint.
  */
+
+import { createIndexedDbOfflineQueue, type OfflineQueueStore } from './offline-queue';
 
 export type AnalyticsEventName =
   | 'pageview'
@@ -35,6 +38,9 @@ export interface AnalyticsClientConfig {
   transport?: AnalyticsTransport;
   batchSize?: number;
   flushIntervalMs?: number;
+  offlineQueue?: boolean;
+  offlineStoreName?: string;
+  maxQueueSize?: number;
 }
 
 export interface AnalyticsClient {
@@ -46,18 +52,31 @@ export interface AnalyticsClient {
   teardown(): Promise<void>;
 }
 
+interface QueuedAnalyticsItem {
+  event: AnalyticsEvent;
+  idbKey: number | null;
+  idbPromise?: Promise<number | null>;
+}
+
 const FORBIDDEN_KEY_PATTERN = /(^|_)(email|user_?id|session|token|wallet|ip|cookie|password|secret)(_|$)/i;
+const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{1,80}$/;
 
 function normalizeKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 }
-const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{1,80}$/;
 
 function currentPath(): string {
   if (typeof window !== 'undefined' && window.location) {
     return window.location.pathname || '/';
   }
   return '/';
+}
+
+function isBrowserOnline(): boolean {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
 }
 
 function hasForbiddenKey(value: unknown, depth = 0): boolean {
@@ -115,32 +134,85 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
   const enabled = config.enabled !== false && Boolean(appId) && Boolean(transport);
   const batchSize = Math.max(1, Math.min(config.batchSize ?? 10, 50));
   const flushIntervalMs = Math.max(250, config.flushIntervalMs ?? 2000);
-  const queue: AnalyticsEvent[] = [];
+  const maxQueueSize = Math.max(1, Math.min(config.maxQueueSize ?? 100, 500));
+  const useOfflineQueue = config.offlineQueue !== false && enabled;
+  const offlineStore: OfflineQueueStore | null = useOfflineQueue
+    ? createIndexedDbOfflineQueue(appId, config.offlineStoreName)
+    : null;
+
+  const queue: QueuedAnalyticsItem[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
   let flushChain: Promise<void> = Promise.resolve();
   let teardownsInProgress = 0;
   let lifecycleListenersRegistered = false;
 
-  async function flush(): Promise<void> {
-    if (!transport || !enabled) return;
-
-    const run = flushChain.then(async () => {
-      while (queue.length > 0) {
-        const events = queue.splice(0, batchSize);
-        try {
-          await transport(events);
-        } catch {
-          queue.unshift(...events);
-          if (queue.length > 100) queue.splice(0, queue.length - 100);
-          break;
+  async function resolveKeys(items: QueuedAnalyticsItem[]): Promise<number[]> {
+    const keys: number[] = [];
+    for (const item of items) {
+      if (item.idbKey !== null) {
+        keys.push(item.idbKey);
+      } else if (item.idbPromise) {
+        const key = await item.idbPromise;
+        if (key !== null) {
+          item.idbKey = key;
+          keys.push(key);
         }
       }
-      if (teardownsInProgress === 0 && queue.length > 0) schedule();
-    });
-
-    flushChain = run;
-    await run;
+    }
+    return keys;
   }
+
+  function evictOverflow(): void {
+    if (queue.length <= maxQueueSize) return;
+    const evicted = queue.splice(0, queue.length - maxQueueSize);
+    if (offlineStore?.persistent) {
+      void resolveKeys(evicted).then((keys) => offlineStore.remove(keys));
+    }
+  }
+
+  const flushOnExit = () => {
+    void flush();
+  };
+  const flushWhenHidden = () => {
+    if (document.visibilityState === 'hidden') flushOnExit();
+  };
+  const flushOnOnline = () => {
+    void flush();
+  };
+
+  function registerLifecycleListeners(): void {
+    if (lifecycleListenersRegistered || typeof window === 'undefined' || !transport || !enabled) return;
+    window.addEventListener('pagehide', flushOnExit);
+    window.addEventListener('online', flushOnOnline);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    lifecycleListenersRegistered = true;
+  }
+
+  function unregisterLifecycleListeners(): void {
+    if (!lifecycleListenersRegistered || typeof window === 'undefined') return;
+    window.removeEventListener('pagehide', flushOnExit);
+    window.removeEventListener('online', flushOnOnline);
+    document.removeEventListener('visibilitychange', flushWhenHidden);
+    lifecycleListenersRegistered = false;
+  }
+
+  const hydratePromise: Promise<void> = offlineStore?.persistent
+    ? offlineStore.loadAll().then((stored) => {
+        if (stored.length === 0) return;
+        const hydrated: QueuedAnalyticsItem[] = stored.map((row) => ({
+          event: row.event,
+          idbKey: row.id,
+        }));
+        queue.unshift(...hydrated);
+        evictOverflow();
+        if (teardownsInProgress === 0 && queue.length > 0) {
+          registerLifecycleListeners();
+          if (isBrowserOnline()) {
+            void flush();
+          }
+        }
+      })
+    : Promise.resolve();
 
   function schedule(): void {
     if (timer || !transport || !enabled) return;
@@ -153,34 +225,65 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     }
   }
 
-  function registerLifecycleListeners(): void {
-    if (lifecycleListenersRegistered || typeof window === 'undefined' || !transport || !enabled) return;
-    window.addEventListener('pagehide', flushOnExit);
-    document.addEventListener('visibilitychange', flushWhenHidden);
-    lifecycleListenersRegistered = true;
-  }
+  async function flush(): Promise<void> {
+    if (!transport || !enabled) return;
 
-  function unregisterLifecycleListeners(): void {
-    if (!lifecycleListenersRegistered || typeof window === 'undefined') return;
-    window.removeEventListener('pagehide', flushOnExit);
-    document.removeEventListener('visibilitychange', flushWhenHidden);
-    lifecycleListenersRegistered = false;
+    const run = flushChain.then(async () => {
+      await hydratePromise;
+
+      if (!isBrowserOnline()) {
+        if (teardownsInProgress === 0 && queue.length > 0) {
+          registerLifecycleListeners();
+        }
+        return;
+      }
+
+      while (queue.length > 0) {
+        const batch = queue.splice(0, batchSize);
+        const batchKeys = offlineStore?.persistent ? await resolveKeys(batch) : [];
+        try {
+          await transport(batch.map((item) => item.event));
+          if (offlineStore?.persistent && batchKeys.length > 0) {
+            await offlineStore.remove(batchKeys);
+          }
+        } catch {
+          queue.unshift(...batch);
+          evictOverflow();
+          break;
+        }
+      }
+
+      if (teardownsInProgress === 0 && queue.length > 0) schedule();
+    });
+
+    flushChain = run;
+    await run;
   }
 
   function track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean {
     if (!enabled || !EVENT_NAME_PATTERN.test(name) || !validatePayload(payload)) return false;
 
-    registerLifecycleListeners();
-    if (queue.length >= 100) queue.splice(0, queue.length - 99);
-    queue.push({
+    const event: AnalyticsEvent = {
       name,
       appId,
       path: cleanPath(path),
       occurredAt: new Date().toISOString(),
       payload: clonePayload(payload),
-    });
+    };
 
-    if (queue.length >= batchSize) {
+    const item: QueuedAnalyticsItem = { event, idbKey: null };
+    if (offlineStore?.persistent) {
+      item.idbPromise = offlineStore.enqueue(event).then((key) => {
+        item.idbKey = key;
+        return key;
+      });
+    }
+
+    registerLifecycleListeners();
+    queue.push(item);
+    evictOverflow();
+
+    if (queue.length >= batchSize && isBrowserOnline()) {
       void flush();
     } else {
       schedule();
@@ -188,13 +291,6 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
 
     return true;
   }
-
-  const flushOnExit = () => {
-    void flush();
-  };
-  const flushWhenHidden = () => {
-    if (document.visibilityState === 'hidden') flushOnExit();
-  };
 
   return {
     appId,
