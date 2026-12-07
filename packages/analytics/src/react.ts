@@ -24,6 +24,9 @@ export function AnalyticsProvider({
   transport,
   batchSize,
   flushIntervalMs,
+  offlineQueue,
+  offlineStoreName,
+  maxQueueSize,
 }: AnalyticsProviderProps) {
   const analytics = useMemo(
     () =>
@@ -35,8 +38,11 @@ export function AnalyticsProvider({
         transport,
         batchSize,
         flushIntervalMs,
+        offlineQueue,
+        offlineStoreName,
+        maxQueueSize,
       }),
-    [appId, batchSize, client, enabled, endpoint, flushIntervalMs, transport]
+    [appId, batchSize, client, enabled, endpoint, flushIntervalMs, maxQueueSize, offlineQueue, offlineStoreName, transport]
   );
 
   useEffect(() => {
