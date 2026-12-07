@@ -1,5 +1,11 @@
 # @digitalcanopy/health
 
+## 0.2.1
+
+### Patch Changes
+
+- 596fb90: Support ancestor workspace `package-lock.json` and hoisted `node_modules/@digitalcanopy/*/package.json` version resolution for monorepo apps.
+
 ## 0.2.0
 
 ### Minor Changes

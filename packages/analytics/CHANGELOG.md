@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+### Minor Changes
+
+- 54c3433: Add cookieless IndexedDB offline event queue persistence, bounded queue eviction, and automatic `online` recovery flushing to `@digitalcanopy/analytics`.
+
 ## 0.2.0
 
 ### Minor Changes
