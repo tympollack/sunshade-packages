@@ -41,25 +41,22 @@ export interface AnalyticsClientConfig {
   offlineQueue?: boolean;
   offlineStoreName?: string;
   maxQueueSize?: number;
+  autoHydrate?: boolean;
 }
 
 export interface AnalyticsClient {
   readonly appId: string;
   readonly enabled: boolean;
+  start(): void;
   track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean;
   pageview(path?: string): boolean;
   flush(): Promise<void>;
   teardown(): Promise<void>;
 }
 
-interface QueuedAnalyticsItem {
-  event: AnalyticsEvent;
-  idbKey: number | null;
-  idbPromise?: Promise<number | null>;
-}
-
 const FORBIDDEN_KEY_PATTERN = /(^|_)(email|user_?id|session|token|wallet|ip|cookie|password|secret)(_|$)/i;
 const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{1,80}$/;
+const CLAIM_LEASE_MS = 30_000;
 
 function normalizeKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -140,34 +137,34 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     ? createIndexedDbOfflineQueue(appId, config.offlineStoreName)
     : null;
 
-  const queue: QueuedAnalyticsItem[] = [];
+  const memoryQueue: AnalyticsEvent[] = [];
+  const pendingWrites = new Set<Promise<void>>();
   let timer: ReturnType<typeof setInterval> | null = null;
   let flushChain: Promise<void> = Promise.resolve();
   let teardownsInProgress = 0;
   let lifecycleListenersRegistered = false;
+  let started = false;
+  let cancelled = false;
 
-  async function resolveKeys(items: QueuedAnalyticsItem[]): Promise<number[]> {
-    const keys: number[] = [];
-    for (const item of items) {
-      if (item.idbKey !== null) {
-        keys.push(item.idbKey);
-      } else if (item.idbPromise) {
-        const key = await item.idbPromise;
-        if (key !== null) {
-          item.idbKey = key;
-          keys.push(key);
-        }
-      }
+  function pushMemory(event: AnalyticsEvent): void {
+    if (memoryQueue.length >= maxQueueSize) {
+      memoryQueue.splice(0, memoryQueue.length - maxQueueSize + 1);
     }
-    return keys;
+    memoryQueue.push(event);
   }
 
-  function evictOverflow(): void {
-    if (queue.length <= maxQueueSize) return;
-    const evicted = queue.splice(0, queue.length - maxQueueSize);
-    if (offlineStore?.persistent) {
-      void resolveKeys(evicted).then((keys) => offlineStore.remove(keys));
+  async function waitForPendingWrites(): Promise<void> {
+    while (pendingWrites.size > 0) {
+      await Promise.all([...pendingWrites]);
     }
+  }
+
+  async function hasRemainingBacklog(): Promise<boolean> {
+    if (memoryQueue.length > 0) return true;
+    if (offlineStore?.persistent) {
+      return offlineStore.hasPending();
+    }
+    return false;
   }
 
   const flushOnExit = () => {
@@ -203,24 +200,6 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     lifecycleListenersRegistered = false;
   }
 
-  const hydratePromise: Promise<void> = offlineStore?.persistent
-    ? offlineStore.loadAll().then((stored) => {
-        if (stored.length === 0) return;
-        const hydrated: QueuedAnalyticsItem[] = stored.map((row) => ({
-          event: row.event,
-          idbKey: row.id,
-        }));
-        queue.unshift(...hydrated);
-        evictOverflow();
-        if (teardownsInProgress === 0 && queue.length > 0) {
-          registerLifecycleListeners();
-          if (isBrowserOnline()) {
-            void flush();
-          }
-        }
-      })
-    : Promise.resolve();
-
   function schedule(): void {
     if (timer || !transport || !enabled) return;
     timer = setInterval(() => {
@@ -232,35 +211,68 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     }
   }
 
+  function start(): void {
+    if (started || !enabled) return;
+    started = true;
+    cancelled = false;
+    if (!offlineStore?.persistent) return;
+
+    void offlineStore.hasPending().then((hasBacklog) => {
+      if (!hasBacklog || cancelled || teardownsInProgress > 0) return;
+      registerLifecycleListeners();
+      if (isBrowserOnline()) {
+        void flush();
+      }
+    });
+  }
+
   async function flush(): Promise<void> {
     if (!transport || !enabled) return;
 
     const run = flushChain.then(async () => {
-      await hydratePromise;
+      await waitForPendingWrites();
 
       if (!isBrowserOnline()) {
-        if (teardownsInProgress === 0 && queue.length > 0) {
+        if (teardownsInProgress === 0 && (await hasRemainingBacklog())) {
           registerLifecycleListeners();
         }
         return;
       }
 
-      while (queue.length > 0) {
-        const batch = queue.splice(0, batchSize);
-        const batchKeys = offlineStore?.persistent ? await resolveKeys(batch) : [];
+      while (memoryQueue.length > 0) {
+        const events = memoryQueue.splice(0, batchSize);
         try {
-          await transport(batch.map((item) => item.event));
-          if (offlineStore?.persistent && batchKeys.length > 0) {
-            await offlineStore.remove(batchKeys);
-          }
+          await transport(events);
         } catch {
-          queue.unshift(...batch);
-          evictOverflow();
-          break;
+          memoryQueue.unshift(...events);
+          if (memoryQueue.length > maxQueueSize) {
+            memoryQueue.splice(0, memoryQueue.length - maxQueueSize);
+          }
+          if (teardownsInProgress === 0 && memoryQueue.length > 0) schedule();
+          return;
         }
       }
 
-      if (teardownsInProgress === 0 && queue.length > 0) schedule();
+      if (offlineStore?.persistent) {
+        while (true) {
+          const claimed = await offlineStore.claimBatch(batchSize, CLAIM_LEASE_MS);
+          if (claimed.length === 0) break;
+
+          const ids = claimed.map((row) => row.id);
+          try {
+            await transport(claimed.map((row) => row.event));
+            await offlineStore.remove(ids);
+          } catch {
+            await offlineStore.release(ids);
+            if (teardownsInProgress === 0) schedule();
+            return;
+          }
+        }
+      }
+
+      if (teardownsInProgress === 0 && (await hasRemainingBacklog())) {
+        schedule();
+      }
     });
 
     flushChain = run;
@@ -278,30 +290,50 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
       payload: clonePayload(payload),
     };
 
-    const item: QueuedAnalyticsItem = { event, idbKey: null };
-    if (offlineStore?.persistent) {
-      item.idbPromise = offlineStore.enqueue(event).then((key) => {
-        item.idbKey = key;
-        return key;
-      });
-    }
-
+    cancelled = false;
     registerLifecycleListeners();
-    queue.push(item);
-    evictOverflow();
 
-    if (queue.length >= batchSize && isBrowserOnline()) {
-      void flush();
+    if (offlineStore?.persistent) {
+      let writePromise: Promise<void>;
+      writePromise = offlineStore
+        .enqueue(event, maxQueueSize)
+        .then((result) => {
+          if (!result.persisted) {
+            pushMemory(event);
+          }
+        })
+        .finally(() => {
+          pendingWrites.delete(writePromise);
+        });
+      pendingWrites.add(writePromise);
+
+      if (isBrowserOnline()) {
+        if (pendingWrites.size >= batchSize) {
+          void flush();
+        } else {
+          schedule();
+        }
+      }
     } else {
-      schedule();
+      pushMemory(event);
+      if (memoryQueue.length >= batchSize && isBrowserOnline()) {
+        void flush();
+      } else {
+        schedule();
+      }
     }
 
     return true;
   }
 
+  if (config.autoHydrate !== false && enabled) {
+    start();
+  }
+
   return {
     appId,
     enabled,
+    start,
     track,
     pageview(path?: string) {
       return track('pageview', undefined, path);
@@ -309,6 +341,8 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     flush,
     async teardown() {
       teardownsInProgress += 1;
+      cancelled = true;
+      started = false;
       unregisterLifecycleListeners();
       if (timer) {
         clearInterval(timer);

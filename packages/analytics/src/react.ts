@@ -27,6 +27,7 @@ export function AnalyticsProvider({
   offlineQueue,
   offlineStoreName,
   maxQueueSize,
+  autoHydrate,
 }: AnalyticsProviderProps) {
   const analytics = useMemo(
     () =>
@@ -41,12 +42,14 @@ export function AnalyticsProvider({
         offlineQueue,
         offlineStoreName,
         maxQueueSize,
+        autoHydrate: autoHydrate ?? false,
       }),
-    [appId, batchSize, client, enabled, endpoint, flushIntervalMs, maxQueueSize, offlineQueue, offlineStoreName, transport]
+    [appId, autoHydrate, batchSize, client, enabled, endpoint, flushIntervalMs, maxQueueSize, offlineQueue, offlineStoreName, transport]
   );
 
   useEffect(() => {
     if (client) return;
+    analytics.start();
     return () => {
       void analytics.teardown();
     };
