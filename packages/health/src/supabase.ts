@@ -14,12 +14,14 @@ function readEnvValue(value?: string): string | null {
  */
 export async function pingSupabase(options: SupabasePingOptions = {}): Promise<SupabasePingResult> {
   const env = options.env ?? (typeof process !== 'undefined' ? process.env : {});
-  const rawUrl = readEnvValue(
-    options.url ?? env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL
-  );
-  const anonKey = readEnvValue(
-    options.anonKey ?? env.SUPABASE_ANON_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
+  const rawUrl =
+    readEnvValue(options.url) ??
+    readEnvValue(env.SUPABASE_URL) ??
+    readEnvValue(env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey =
+    readEnvValue(options.anonKey) ??
+    readEnvValue(env.SUPABASE_ANON_KEY) ??
+    readEnvValue(env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
   const timeoutMs =
     typeof options.timeoutMs === 'number' && options.timeoutMs > 0
       ? options.timeoutMs

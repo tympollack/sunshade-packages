@@ -16,21 +16,70 @@ export function resetLocalDependencyCacheForTesting(): void {
   cachedLocalDependencies = null;
 }
 
+function readLockEntryVersion(
+  entryKey: string,
+  lockPackages: Record<string, Record<string, unknown>> | null,
+  depth = 0,
+  visited = new Set<string>()
+): string | null {
+  if (!lockPackages || depth > 4 || visited.has(entryKey)) return null;
+  visited.add(entryKey);
+
+  const entry = lockPackages[entryKey];
+  if (!entry || typeof entry !== 'object') return null;
+
+  if (typeof entry.version === 'string' && entry.version.trim()) {
+    return entry.version.trim();
+  }
+
+  if (entry.link === true && typeof entry.resolved === 'string' && entry.resolved.trim()) {
+    const targetKey = entry.resolved.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    return readLockEntryVersion(targetKey, lockPackages, depth + 1, visited);
+  }
+
+  return null;
+}
+
+function normalizeRelativeAppPath(appRelativePath?: string): string | undefined {
+  if (appRelativePath === undefined) return undefined;
+  const normalized = appRelativePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return normalized === '.' ? '' : normalized;
+}
+
+function buildAncestorPrefixes(appRelativePath: string): string[] {
+  const prefixes: string[] = [];
+  const segments = appRelativePath ? appRelativePath.split('/').filter(Boolean) : [];
+  for (let i = segments.length; i >= 0; i--) {
+    const prefix = segments.slice(0, i).join('/');
+    prefixes.push(prefix ? `${prefix}/` : '');
+  }
+  return prefixes;
+}
+
 function findLockedVersion(
   pkgName: string,
   lockPackages: Record<string, Record<string, unknown>> | null,
-  lockDeps: Record<string, Record<string, unknown>> | null
+  lockDeps: Record<string, Record<string, unknown>> | null,
+  appRelativePath?: string
 ): string | null {
-  if (lockPackages) {
-    const direct = lockPackages[`node_modules/${pkgName}`]?.version;
-    if (typeof direct === 'string' && direct.trim()) {
-      return direct.trim();
-    }
+  const normalizedRel = normalizeRelativeAppPath(appRelativePath);
 
-    const suffix = `/node_modules/${pkgName}`;
-    for (const [entryPath, entryMeta] of Object.entries(lockPackages)) {
-      if (entryPath.endsWith(suffix) && typeof entryMeta?.version === 'string' && entryMeta.version.trim()) {
-        return entryMeta.version.trim();
+  if (lockPackages) {
+    if (normalizedRel !== undefined) {
+      for (const prefix of buildAncestorPrefixes(normalizedRel)) {
+        const version = readLockEntryVersion(`${prefix}node_modules/${pkgName}`, lockPackages);
+        if (version) return version;
+      }
+    } else {
+      const direct = readLockEntryVersion(`node_modules/${pkgName}`, lockPackages);
+      if (direct) return direct;
+
+      const suffix = `/node_modules/${pkgName}`;
+      for (const entryPath of Object.keys(lockPackages)) {
+        if (entryPath.endsWith(suffix)) {
+          const version = readLockEntryVersion(entryPath, lockPackages);
+          if (version) return version;
+        }
       }
     }
   }
@@ -49,7 +98,8 @@ function findLockedVersion(
  */
 export function extractDigitalCanopyDependencies(
   pkgJson: Record<string, unknown> | null | undefined,
-  lockJson?: Record<string, unknown> | null
+  lockJson?: Record<string, unknown> | null,
+  appRelativePath?: string
 ): HealthDependenciesTelemetry {
   const declaredEntries: Array<[string, string]> = [];
   const seen = new Set<string>();
@@ -83,7 +133,7 @@ export function extractDigitalCanopyDependencies(
         : null;
 
     for (const [pkgName] of declaredEntries) {
-      const resolvedVersion = findLockedVersion(pkgName, lockPackages, lockDeps);
+      const resolvedVersion = findLockedVersion(pkgName, lockPackages, lockDeps, appRelativePath);
       if (resolvedVersion) {
         resolvedEntries.push([pkgName, resolvedVersion]);
       }
@@ -125,27 +175,51 @@ function findAncestorFile(startDir: string, relativePath: string, maxLevels = 4)
   return null;
 }
 
-function resolveInstalledCanopyVersions(
+function resolveVersionOutward(
   startDir: string,
-  declaredDeps: PackageDependencyVersionMap,
-  existingResolved: PackageDependencyVersionMap = {}
-): PackageDependencyVersionMap {
-  const resolved: PackageDependencyVersionMap = { ...existingResolved };
-  for (const pkgName of Object.keys(declaredDeps)) {
-    if (resolved[pkgName]) continue;
-    const pkgJsonPath = findAncestorFile(startDir, path.join('node_modules', pkgName, 'package.json'));
-    if (!pkgJsonPath) continue;
-    const installedPkg = safeReadJsonFile(pkgJsonPath);
+  pkgName: string,
+  lockDir: string | null,
+  lockPackages: Record<string, Record<string, unknown>> | null,
+  lockDeps: Record<string, Record<string, unknown>> | null,
+  maxLevels = 4
+): string | null {
+  let currentDir = path.resolve(startDir);
+  for (let level = 0; level <= maxLevels; level++) {
+    const installedPkg = safeReadJsonFile(
+      path.join(currentDir, 'node_modules', pkgName, 'package.json')
+    );
     if (typeof installedPkg?.version === 'string' && installedPkg.version.trim()) {
-      resolved[pkgName] = installedPkg.version.trim();
+      return installedPkg.version.trim();
     }
+
+    if (lockDir && lockPackages) {
+      const relFromLock = path.relative(lockDir, currentDir).replace(/\\/g, '/');
+      if (!relFromLock.startsWith('..')) {
+        const prefix = relFromLock === '' || relFromLock === '.' ? '' : `${relFromLock}/`;
+        const locked = readLockEntryVersion(`${prefix}node_modules/${pkgName}`, lockPackages);
+        if (locked) return locked;
+      }
+    }
+
+    if (lockDir && currentDir === lockDir) {
+      const legacy = lockDeps?.[pkgName]?.version;
+      if (typeof legacy === 'string' && legacy.trim()) {
+        return legacy.trim();
+      }
+      break;
+    }
+
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) break;
+    currentDir = parentDir;
   }
-  return resolved;
+
+  return null;
 }
 
 /**
  * Reads and caches the local package.json / package-lock.json @digitalcanopy/* dependency map.
- * Walks ancestor directories for workspace lockfiles and installed node_modules versions.
+ * Walks outward from targetDir to ancestor workspace lockfiles and node_modules manifests.
  */
 export function getLocalDigitalCanopyDependencies(rootDir?: string): HealthDependenciesTelemetry {
   const cwd = typeof process !== 'undefined' && typeof process.cwd === 'function' ? process.cwd() : '.';
@@ -156,20 +230,43 @@ export function getLocalDigitalCanopyDependencies(rootDir?: string): HealthDepen
     return cachedLocalDependencies;
   }
 
-  const pkgJson = safeReadJsonFile(path.join(targetDir, 'package.json'));
-  const lockPath = findAncestorFile(targetDir, 'package-lock.json');
+  const resolvedTargetDir = path.resolve(targetDir);
+  const pkgJson = safeReadJsonFile(path.join(resolvedTargetDir, 'package.json'));
+  const lockPath = findAncestorFile(resolvedTargetDir, 'package-lock.json');
+  const lockDir = lockPath ? path.dirname(lockPath) : null;
   const lockJson = lockPath ? safeReadJsonFile(lockPath) : null;
-  const baseTelemetry = extractDigitalCanopyDependencies(pkgJson, lockJson);
 
-  const mergedResolved = resolveInstalledCanopyVersions(
-    targetDir,
-    baseTelemetry.digitalCanopy,
-    baseTelemetry.resolvedDigitalCanopy
-  );
+  let appRelativePath: string | undefined;
+  if (lockDir) {
+    const rel = path.relative(lockDir, resolvedTargetDir).replace(/\\/g, '/');
+    if (!rel.startsWith('..')) {
+      appRelativePath = rel === '.' ? '' : rel;
+    }
+  }
+
+  const baseTelemetry = extractDigitalCanopyDependencies(pkgJson, lockJson, appRelativePath);
+  const lockPackages =
+    lockJson?.packages && typeof lockJson.packages === 'object'
+      ? (lockJson.packages as Record<string, Record<string, unknown>>)
+      : null;
+  const lockDeps =
+    lockJson?.dependencies && typeof lockJson.dependencies === 'object'
+      ? (lockJson.dependencies as Record<string, Record<string, unknown>>)
+      : null;
+
+  const resolvedDigitalCanopy: PackageDependencyVersionMap = {};
+  for (const pkgName of Object.keys(baseTelemetry.digitalCanopy)) {
+    const resolved =
+      resolveVersionOutward(resolvedTargetDir, pkgName, lockDir, lockPackages, lockDeps) ??
+      baseTelemetry.resolvedDigitalCanopy?.[pkgName];
+    if (resolved) {
+      resolvedDigitalCanopy[pkgName] = resolved;
+    }
+  }
 
   const telemetry: HealthDependenciesTelemetry =
-    Object.keys(mergedResolved).length > 0
-      ? { digitalCanopy: baseTelemetry.digitalCanopy, resolvedDigitalCanopy: mergedResolved }
+    Object.keys(resolvedDigitalCanopy).length > 0
+      ? { digitalCanopy: baseTelemetry.digitalCanopy, resolvedDigitalCanopy }
       : { digitalCanopy: baseTelemetry.digitalCanopy };
 
   if (isDefaultCwd) {
