@@ -1,5 +1,11 @@
 # @digitalcanopy/ui
 
+## 0.4.0
+
+### Minor Changes
+
+- eca99c7: Add standardized, responsive `<SiteFooter />` component and `./footer` subpath export.
+
 ## 0.3.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@digitalcanopy/health",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Canonical /api/health telemetry handler, build SHA/environment metadata resolver, @digitalcanopy/* dependency manifest extractor, Supabase ping helper, and static JSON CLI emitter for SunShade ecosystem apps",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
