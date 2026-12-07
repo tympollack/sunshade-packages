@@ -33,6 +33,7 @@ on:
           - '@digitalcanopy/cadence'
           - '@digitalcanopy/dramacast'
           - '@digitalcanopy/reels-engine'
+          - '@digitalcanopy/health'
       publish:
         description: 'Publish release to npm registry immediately'
         required: true

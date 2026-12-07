@@ -46,6 +46,10 @@
       "default": "./src/tailwind/index.ts"
     },
     "./tailwind.preset": "./tailwind.preset.js",
+    "./footer": {
+      "types": "./src/components/SiteFooter.tsx",
+      "default": "./src/components/SiteFooter.tsx"
+    },
     "./audit": {
       "types": "./dist/audit/index.d.ts",
       "import": "./dist/audit/index.mjs",
@@ -56,6 +60,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsup src/audit/cli.ts src/audit/index.ts --out-dir dist/audit --format cjs,esm --dts --external playwright --external @axe-core/playwright",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "test:boundaries": "vitest run"
   },
   "dependencies": {
