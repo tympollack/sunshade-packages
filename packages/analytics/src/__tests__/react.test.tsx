@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAnalyticsClient, type AnalyticsEvent } from '../index';
 import { AnalyticsProvider, useAnalytics } from '../react';
+import { createFakeIndexedDb } from './fake-indexeddb';
 
 function TrackButton() {
   const analytics = useAnalytics();
@@ -18,45 +19,6 @@ function createCollector() {
     transport: vi.fn(async (events: AnalyticsEvent[]) => {
       batches.push(events);
     }),
-  };
-}
-
-function createSeededIndexedDb(records: Array<{ id: number; appId: string; event: AnalyticsEvent }>) {
-  return {
-    open() {
-      const db = {
-        objectStoreNames: { contains: () => true },
-        createObjectStore: () => ({}),
-        close: () => {},
-        onclose: null,
-        onversionchange: null,
-        transaction: () => {
-          const tx: Record<string, unknown> = {
-            oncomplete: null,
-            onerror: null,
-            onabort: null,
-            objectStore: () => ({
-              index: () => ({
-                getAll: () => {
-                  const req: Record<string, unknown> = { result: records, onsuccess: null, onerror: null };
-                  queueMicrotask(() => {
-                    if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
-                    if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
-                  });
-                  return req;
-                },
-              }),
-            }),
-          };
-          return tx;
-        },
-      };
-      const openReq: Record<string, unknown> = { result: db, onsuccess: null, onerror: null, onupgradeneeded: null };
-      queueMicrotask(() => {
-        if (typeof openReq.onsuccess === 'function') (openReq.onsuccess as () => void)();
-      });
-      return openReq;
-    },
   };
 }
 
@@ -145,7 +107,7 @@ describe('AnalyticsProvider lifecycle', () => {
     (globalThis as unknown as { IDBKeyRange: unknown }).IDBKeyRange = {
       only: (val: string) => ({ onlyValue: val }),
     };
-    (globalThis as unknown as { indexedDB: unknown }).indexedDB = createSeededIndexedDb([
+    const fake = createFakeIndexedDb([
       {
         id: 1,
         appId: 'sunshade-www',
@@ -157,6 +119,7 @@ describe('AnalyticsProvider lifecycle', () => {
         },
       },
     ]);
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = fake.factory;
 
     const collector = createCollector();
     const windowAdd = vi.spyOn(window, 'addEventListener');
@@ -166,7 +129,12 @@ describe('AnalyticsProvider lifecycle', () => {
 
     const mounted = render(
       <StrictMode>
-        <AnalyticsProvider appId="sunshade-www" transport={collector.transport} batchSize={1}>
+        <AnalyticsProvider
+          appId="sunshade-www"
+          transport={collector.transport}
+          offlineStoreName="test_strict_seeded_listeners"
+          batchSize={1}
+        >
           <div>Ready</div>
         </AnalyticsProvider>
       </StrictMode>
@@ -192,5 +160,61 @@ describe('AnalyticsProvider lifecycle', () => {
     expect(pagehideRemoves).toBe(pagehideAdds);
     expect(onlineRemoves).toBe(onlineAdds);
     expect(visibilityRemoves).toBe(visibilityAdds);
+  });
+
+  it('keeps retries and reconnect listeners active in Strict Mode when cleanup send fails', async () => {
+    let onlineState = true;
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => onlineState);
+    (globalThis as unknown as { IDBKeyRange: unknown }).IDBKeyRange = {
+      only: (val: string) => ({ onlyValue: val }),
+    };
+    const fake = createFakeIndexedDb([
+      {
+        id: 1,
+        appId: 'sunshade-www',
+        event: {
+          name: 'pageview',
+          appId: 'sunshade-www',
+          path: '/strict-retry',
+          occurredAt: '2026-12-07T12:00:00.000Z',
+        },
+      },
+    ]);
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = fake.factory;
+
+    let failuresRemaining = 2;
+    const delivered: AnalyticsEvent[] = [];
+    const transport = vi.fn(async (events: AnalyticsEvent[]) => {
+      if (failuresRemaining > 0) {
+        failuresRemaining -= 1;
+        throw new Error('transient network failure');
+      }
+      delivered.push(...events);
+    });
+
+    const mounted = render(
+      <StrictMode>
+        <AnalyticsProvider
+          appId="sunshade-www"
+          transport={transport}
+          offlineStoreName="test_strict_cleanup_retry"
+          flushIntervalMs={10_000}
+        >
+          <div>Live</div>
+        </AnalyticsProvider>
+      </StrictMode>
+    );
+
+    await screen.findByText('Live');
+    await waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+    expect(delivered).toHaveLength(0);
+
+    // Simulate connectivity recovery without tracking any new event
+    onlineState = true;
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(delivered).toHaveLength(1));
+    expect(delivered[0].path).toBe('/strict-retry');
+
+    mounted.unmount();
   });
 });

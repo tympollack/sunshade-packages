@@ -13,13 +13,25 @@ export interface EnqueueResult {
   id: number | null;
 }
 
+export interface ClaimBatchResult {
+  claimToken: string;
+  items: StoredOfflineEvent[];
+}
+
+export interface BacklogStatus {
+  hasAnyBacklog: boolean;
+  hasClaimable: boolean;
+  nextLeaseExpiryMs: number | null;
+}
+
 export interface OfflineQueueStore {
   readonly persistent: boolean;
   enqueue(event: AnalyticsEvent, maxQueueSize: number): Promise<EnqueueResult>;
-  claimBatch(batchSize: number, leaseMs: number): Promise<StoredOfflineEvent[]>;
-  remove(ids: number[]): Promise<void>;
-  release(ids: number[]): Promise<void>;
-  hasPending(): Promise<boolean>;
+  claimBatch(batchSize: number, leaseMs: number): Promise<ClaimBatchResult>;
+  renewLease(ids: number[], claimToken: string, leaseMs: number): Promise<void>;
+  remove(ids: number[], claimToken?: string): Promise<void>;
+  release(ids: number[], claimToken: string, maxQueueSize: number): Promise<void>;
+  getBacklogStatus(): Promise<BacklogStatus>;
   close(): void;
 }
 
@@ -27,11 +39,11 @@ const DEFAULT_STORE_NAME = 'digitalcanopy_analytics_queue';
 const OBJECT_STORE_NAME = 'events';
 const APP_ID_INDEX = 'by_appId';
 
-function createClientToken(): string {
+function createUniqueToken(): string {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
-  return `tab_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+  return `claim_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
 }
 
 function createNoopStore(): OfflineQueueStore {
@@ -41,12 +53,13 @@ function createNoopStore(): OfflineQueueStore {
       return { persisted: false, id: null };
     },
     async claimBatch() {
-      return [];
+      return { claimToken: '', items: [] };
     },
+    async renewLease() {},
     async remove() {},
     async release() {},
-    async hasPending() {
-      return false;
+    async getBacklogStatus() {
+      return { hasAnyBacklog: false, hasClaimable: false, nextLeaseExpiryMs: null };
     },
     close() {},
   };
@@ -66,6 +79,10 @@ function getIndexedDbFactory(): IDBFactory | null {
   return null;
 }
 
+function isRowClaimable(row: StoredOfflineEvent, now: number): boolean {
+  return !row.leaseOwner || (row.leaseExpiresAt ?? 0) <= now;
+}
+
 export function createIndexedDbOfflineQueue(
   appId: string,
   storeName: string = DEFAULT_STORE_NAME
@@ -75,7 +92,6 @@ export function createIndexedDbOfflineQueue(
     return createNoopStore();
   }
 
-  const clientToken = createClientToken();
   let dbPromise: Promise<IDBDatabase | null> | null = null;
   let openedDb: IDBDatabase | null = null;
   let opChain: Promise<unknown> = Promise.resolve();
@@ -149,6 +165,32 @@ export function createIndexedDbOfflineQueue(
       .sort((a, b) => a.id - b.id);
   }
 
+  function evictWaitingExcess(
+    store: IDBObjectStore,
+    rows: StoredOfflineEvent[],
+    maxQueueSize: number,
+    now: number,
+    protectedId?: number | null
+  ): Set<number> {
+    const deleted = new Set<number>();
+    const waitingRows = rows.filter((row) => isRowClaimable(row, now));
+    if (waitingRows.length <= maxQueueSize) return deleted;
+
+    let excess = waitingRows.length - maxQueueSize;
+    const evictable =
+      protectedId != null
+        ? [...waitingRows.filter((r) => r.id !== protectedId), ...waitingRows.filter((r) => r.id === protectedId)]
+        : waitingRows;
+
+    for (const row of evictable) {
+      if (excess <= 0) break;
+      store.delete(row.id);
+      deleted.add(row.id);
+      excess -= 1;
+    }
+    return deleted;
+  }
+
   return {
     persistent: true,
 
@@ -162,6 +204,7 @@ export function createIndexedDbOfflineQueue(
             const tx = db.transaction(OBJECT_STORE_NAME, 'readwrite');
             const store = tx.objectStore(OBJECT_STORE_NAME);
             let insertedId: number | null = null;
+            let deletedInserted = false;
             let settled = false;
 
             const finish = (result: EnqueueResult) => {
@@ -171,7 +214,8 @@ export function createIndexedDbOfflineQueue(
             };
 
             tx.oncomplete = () => {
-              finish({ persisted: insertedId !== null, id: insertedId });
+              const persisted = insertedId !== null && !deletedInserted;
+              finish({ persisted, id: persisted ? insertedId : null });
             };
             tx.onerror = () => finish({ persisted: false, id: null });
             tx.onabort = () => finish({ persisted: false, id: null });
@@ -188,19 +232,9 @@ export function createIndexedDbOfflineQueue(
               const listReq = readAppRows(store);
               listReq.onsuccess = () => {
                 const rows = normalizeRows(listReq.result);
-                if (rows.length > maxQueueSize) {
-                  let excess = rows.length - maxQueueSize;
-                  const now = Date.now();
-                  // Evict oldest unclaimed records first; fall back to oldest overall
-                  const orderedForEviction = [
-                    ...rows.filter((r) => !r.leaseOwner || (r.leaseExpiresAt ?? 0) <= now),
-                    ...rows.filter((r) => Boolean(r.leaseOwner) && (r.leaseExpiresAt ?? 0) > now),
-                  ];
-                  for (const row of orderedForEviction) {
-                    if (excess <= 0) break;
-                    store.delete(row.id);
-                    excess -= 1;
-                  }
+                const deleted = evictWaitingExcess(store, rows, maxQueueSize, Date.now(), insertedId);
+                if (insertedId !== null && deleted.has(insertedId)) {
+                  deletedInserted = true;
                 }
               };
             };
@@ -211,22 +245,23 @@ export function createIndexedDbOfflineQueue(
       });
     },
 
-    claimBatch(batchSize: number, leaseMs: number): Promise<StoredOfflineEvent[]> {
+    claimBatch(batchSize: number, leaseMs: number): Promise<ClaimBatchResult> {
+      const claimToken = createUniqueToken();
       return enqueueOp(async () => {
         const db = await openDatabase();
-        if (!db) return [];
+        if (!db) return { claimToken, items: [] };
 
-        return new Promise<StoredOfflineEvent[]>((resolve) => {
+        return new Promise<ClaimBatchResult>((resolve) => {
           try {
             const tx = db.transaction(OBJECT_STORE_NAME, 'readwrite');
             const store = tx.objectStore(OBJECT_STORE_NAME);
             const claimed: StoredOfflineEvent[] = [];
             let settled = false;
 
-            const finish = (rows: StoredOfflineEvent[]) => {
+            const finish = (items: StoredOfflineEvent[]) => {
               if (settled) return;
               settled = true;
-              resolve(rows);
+              resolve({ claimToken, items });
             };
 
             tx.oncomplete = () => finish(claimed);
@@ -237,13 +272,13 @@ export function createIndexedDbOfflineQueue(
             listReq.onsuccess = () => {
               const now = Date.now();
               const available = normalizeRows(listReq.result)
-                .filter((row) => !row.leaseOwner || (row.leaseExpiresAt ?? 0) <= now)
+                .filter((row) => isRowClaimable(row, now))
                 .slice(0, batchSize);
 
               for (const row of available) {
                 const updated: StoredOfflineEvent = {
                   ...row,
-                  leaseOwner: clientToken,
+                  leaseOwner: claimToken,
                   leaseExpiresAt: now + leaseMs,
                 };
                 store.put(updated);
@@ -251,37 +286,14 @@ export function createIndexedDbOfflineQueue(
               }
             };
           } catch {
-            resolve([]);
+            resolve({ claimToken, items: [] });
           }
         });
       });
     },
 
-    remove(ids: number[]): Promise<void> {
-      if (ids.length === 0) return Promise.resolve();
-      return enqueueOp(async () => {
-        const db = await openDatabase();
-        if (!db) return;
-
-        return new Promise<void>((resolve) => {
-          try {
-            const tx = db.transaction(OBJECT_STORE_NAME, 'readwrite');
-            const store = tx.objectStore(OBJECT_STORE_NAME);
-            for (const id of ids) {
-              store.delete(id);
-            }
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-            tx.onabort = () => resolve();
-          } catch {
-            resolve();
-          }
-        });
-      });
-    },
-
-    release(ids: number[]): Promise<void> {
-      if (ids.length === 0) return Promise.resolve();
+    renewLease(ids: number[], claimToken: string, leaseMs: number): Promise<void> {
+      if (ids.length === 0 || !claimToken) return Promise.resolve();
       const idSet = new Set(ids);
       return enqueueOp(async () => {
         const db = await openDatabase();
@@ -297,12 +309,12 @@ export function createIndexedDbOfflineQueue(
 
             const listReq = readAppRows(store);
             listReq.onsuccess = () => {
+              const now = Date.now();
               for (const row of normalizeRows(listReq.result)) {
-                if (idSet.has(row.id) && row.leaseOwner === clientToken) {
+                if (idSet.has(row.id) && row.leaseOwner === claimToken) {
                   store.put({
                     ...row,
-                    leaseOwner: null,
-                    leaseExpiresAt: 0,
+                    leaseExpiresAt: now + leaseMs,
                   });
                 }
               }
@@ -314,27 +326,124 @@ export function createIndexedDbOfflineQueue(
       });
     },
 
-    hasPending(): Promise<boolean> {
+    remove(ids: number[], claimToken?: string): Promise<void> {
+      if (ids.length === 0) return Promise.resolve();
+      const idSet = new Set(ids);
       return enqueueOp(async () => {
         const db = await openDatabase();
-        if (!db) return false;
+        if (!db) return;
 
-        return new Promise<boolean>((resolve) => {
+        return new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(OBJECT_STORE_NAME, 'readwrite');
+            const store = tx.objectStore(OBJECT_STORE_NAME);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+
+            if (!claimToken) {
+              for (const id of ids) {
+                store.delete(id);
+              }
+              return;
+            }
+
+            const listReq = readAppRows(store);
+            listReq.onsuccess = () => {
+              for (const row of normalizeRows(listReq.result)) {
+                if (idSet.has(row.id) && row.leaseOwner === claimToken) {
+                  store.delete(row.id);
+                }
+              }
+            };
+          } catch {
+            resolve();
+          }
+        });
+      });
+    },
+
+    release(ids: number[], claimToken: string, maxQueueSize: number): Promise<void> {
+      if (ids.length === 0 || !claimToken) return Promise.resolve();
+      const idSet = new Set(ids);
+      return enqueueOp(async () => {
+        const db = await openDatabase();
+        if (!db) return;
+
+        return new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(OBJECT_STORE_NAME, 'readwrite');
+            const store = tx.objectStore(OBJECT_STORE_NAME);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+
+            const listReq = readAppRows(store);
+            listReq.onsuccess = () => {
+              const now = Date.now();
+              const rows = normalizeRows(listReq.result);
+              const updatedRows = rows.map((row) => {
+                if (idSet.has(row.id) && row.leaseOwner === claimToken) {
+                  const released: StoredOfflineEvent = {
+                    ...row,
+                    leaseOwner: null,
+                    leaseExpiresAt: 0,
+                  };
+                  store.put(released);
+                  return released;
+                }
+                return row;
+              });
+              evictWaitingExcess(store, updatedRows, maxQueueSize, now);
+            };
+          } catch {
+            resolve();
+          }
+        });
+      });
+    },
+
+    getBacklogStatus(): Promise<BacklogStatus> {
+      return enqueueOp(async () => {
+        const db = await openDatabase();
+        if (!db) {
+          return { hasAnyBacklog: false, hasClaimable: false, nextLeaseExpiryMs: null };
+        }
+
+        return new Promise<BacklogStatus>((resolve) => {
           try {
             const tx = db.transaction(OBJECT_STORE_NAME, 'readonly');
             const store = tx.objectStore(OBJECT_STORE_NAME);
             const listReq = readAppRows(store);
             listReq.onsuccess = () => {
               const now = Date.now();
-              const pending = normalizeRows(listReq.result).some(
-                (row) => !row.leaseOwner || (row.leaseExpiresAt ?? 0) <= now
-              );
-              resolve(pending);
+              const rows = normalizeRows(listReq.result);
+              let hasClaimable = false;
+              let nextLeaseExpiryMs: number | null = null;
+
+              for (const row of rows) {
+                if (isRowClaimable(row, now)) {
+                  hasClaimable = true;
+                } else if (typeof row.leaseExpiresAt === 'number') {
+                  nextLeaseExpiryMs =
+                    nextLeaseExpiryMs === null
+                      ? row.leaseExpiresAt
+                      : Math.min(nextLeaseExpiryMs, row.leaseExpiresAt);
+                }
+              }
+
+              resolve({
+                hasAnyBacklog: rows.length > 0,
+                hasClaimable,
+                nextLeaseExpiryMs,
+              });
             };
-            listReq.onerror = () => resolve(false);
-            tx.onerror = () => resolve(false);
+            listReq.onerror = () =>
+              resolve({ hasAnyBacklog: false, hasClaimable: false, nextLeaseExpiryMs: null });
+            tx.onerror = () =>
+              resolve({ hasAnyBacklog: false, hasClaimable: false, nextLeaseExpiryMs: null });
           } catch {
-            resolve(false);
+            resolve({ hasAnyBacklog: false, hasClaimable: false, nextLeaseExpiryMs: null });
           }
         });
       });

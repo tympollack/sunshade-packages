@@ -28,6 +28,7 @@ export function AnalyticsProvider({
   offlineStoreName,
   maxQueueSize,
   autoHydrate,
+  claimLeaseMs,
 }: AnalyticsProviderProps) {
   const analytics = useMemo(
     () =>
@@ -43,8 +44,9 @@ export function AnalyticsProvider({
         offlineStoreName,
         maxQueueSize,
         autoHydrate: autoHydrate ?? false,
+        claimLeaseMs,
       }),
-    [appId, autoHydrate, batchSize, client, enabled, endpoint, flushIntervalMs, maxQueueSize, offlineQueue, offlineStoreName, transport]
+    [appId, autoHydrate, batchSize, claimLeaseMs, client, enabled, endpoint, flushIntervalMs, maxQueueSize, offlineQueue, offlineStoreName, transport]
   );
 
   useEffect(() => {
