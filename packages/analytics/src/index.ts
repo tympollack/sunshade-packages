@@ -181,18 +181,25 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
   };
 
   function registerLifecycleListeners(): void {
-    if (lifecycleListenersRegistered || typeof window === 'undefined' || !transport || !enabled) return;
+    if (lifecycleListenersRegistered || !transport || !enabled) return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     window.addEventListener('pagehide', flushOnExit);
     window.addEventListener('online', flushOnOnline);
-    document.addEventListener('visibilitychange', flushWhenHidden);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', flushWhenHidden);
+    }
     lifecycleListenersRegistered = true;
   }
 
   function unregisterLifecycleListeners(): void {
     if (!lifecycleListenersRegistered || typeof window === 'undefined') return;
-    window.removeEventListener('pagehide', flushOnExit);
-    window.removeEventListener('online', flushOnOnline);
-    document.removeEventListener('visibilitychange', flushWhenHidden);
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', flushOnExit);
+      window.removeEventListener('online', flushOnOnline);
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+    }
     lifecycleListenersRegistered = false;
   }
 

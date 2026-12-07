@@ -129,4 +129,18 @@ describe('@digitalcanopy/analytics client', () => {
     expect(batches.flat().map((event) => event.path)).toEqual(['/first', '/second']);
   });
 
+  it('safely skips browser DOM listeners when window lacks addEventListener (React Native)', async () => {
+    const originalWindow = globalThis.window;
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {};
+    try {
+      const collector = createCollector();
+      const analytics = createAnalyticsClient({ appId: 'patchwork', transport: collector.transport });
+      expect(analytics.pageview('/map')).toBe(true);
+      await analytics.teardown();
+      expect(collector.batches.flat().map((e) => e.path)).toEqual(['/map']);
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = originalWindow;
+    }
+  });
+
 });
