@@ -1,23 +1,5 @@
 # @digitalcanopy/ui
 
-## 0.4.0
-
-### Minor Changes
-
-- Add standardized, responsive `SiteFooter` component and `./footer` subpath export.
-
-## 0.3.0
-
-### Minor Changes
-
-- af08f0d: Add lightweight pre-rendered avatar consumption primitives (`useUserAvatar`, `AvatarChip`, and `AvatarLandscape` / `LandscapeBackdrop`) backed by `hub.user_avatar_renders` with in-memory TTL caching, in-flight request deduplication, skeleton shimmers, and zero canvas dependencies.
-
-## 0.2.0
-
-### Minor Changes
-
-- 1980c25: Harden bounded Modal/Dialog, portaled DropdownMenu/Popover/Select (`z-[100]`), paired high-contrast theme variants (`sunshine`, `breezy`, `raincloud`, `sunshade`, `cozy`), add responsive 3-pane `AppShell`, and export the `sunshade-ui-audit` headless Playwright + axe-core CLI bin.
-
 ## 0.1.3
 
 ### Patch Changes
