@@ -153,6 +153,54 @@ describe('@digitalcanopy/health metadata & dependencies', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('resolves workspace ancestor package-lock.json and hoisted node_modules versions', () => {
+    const monorepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canopy-health-monorepo-'));
+    try {
+      const appDir = path.join(monorepoDir, 'apps', 'next');
+      fs.mkdirSync(appDir, { recursive: true });
+      fs.mkdirSync(path.join(monorepoDir, 'node_modules', '@digitalcanopy', 'ui'), {
+        recursive: true,
+      });
+
+      fs.writeFileSync(
+        path.join(appDir, 'package.json'),
+        JSON.stringify({
+          name: 'next-app',
+          version: '0.1.0',
+          dependencies: {
+            '@digitalcanopy/supabase': '^0.1.0',
+            '@digitalcanopy/ui': '^0.4.0',
+          },
+        })
+      );
+      fs.writeFileSync(
+        path.join(monorepoDir, 'package-lock.json'),
+        JSON.stringify({
+          packages: {
+            'node_modules/@digitalcanopy/supabase': { version: '0.1.0' },
+          },
+        })
+      );
+      fs.writeFileSync(
+        path.join(monorepoDir, 'node_modules', '@digitalcanopy', 'ui', 'package.json'),
+        JSON.stringify({ name: '@digitalcanopy/ui', version: '0.4.0' })
+      );
+
+      expect(getLocalDigitalCanopyDependencies(appDir)).toEqual({
+        digitalCanopy: {
+          '@digitalcanopy/supabase': '^0.1.0',
+          '@digitalcanopy/ui': '^0.4.0',
+        },
+        resolvedDigitalCanopy: {
+          '@digitalcanopy/supabase': '0.1.0',
+          '@digitalcanopy/ui': '0.4.0',
+        },
+      });
+    } finally {
+      fs.rmSync(monorepoDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('@digitalcanopy/health Supabase ping & route handler', () => {

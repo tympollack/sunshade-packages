@@ -111,8 +111,41 @@ function safeReadJsonFile(filePath: string): Record<string, unknown> | null {
   }
 }
 
+function findAncestorFile(startDir: string, relativePath: string, maxLevels = 4): string | null {
+  let currentDir = path.resolve(startDir);
+  for (let level = 0; level <= maxLevels; level++) {
+    const candidate = path.join(currentDir, relativePath);
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) break;
+    currentDir = parentDir;
+  }
+  return null;
+}
+
+function resolveInstalledCanopyVersions(
+  startDir: string,
+  declaredDeps: PackageDependencyVersionMap,
+  existingResolved: PackageDependencyVersionMap = {}
+): PackageDependencyVersionMap {
+  const resolved: PackageDependencyVersionMap = { ...existingResolved };
+  for (const pkgName of Object.keys(declaredDeps)) {
+    if (resolved[pkgName]) continue;
+    const pkgJsonPath = findAncestorFile(startDir, path.join('node_modules', pkgName, 'package.json'));
+    if (!pkgJsonPath) continue;
+    const installedPkg = safeReadJsonFile(pkgJsonPath);
+    if (typeof installedPkg?.version === 'string' && installedPkg.version.trim()) {
+      resolved[pkgName] = installedPkg.version.trim();
+    }
+  }
+  return resolved;
+}
+
 /**
  * Reads and caches the local package.json / package-lock.json @digitalcanopy/* dependency map.
+ * Walks ancestor directories for workspace lockfiles and installed node_modules versions.
  */
 export function getLocalDigitalCanopyDependencies(rootDir?: string): HealthDependenciesTelemetry {
   const cwd = typeof process !== 'undefined' && typeof process.cwd === 'function' ? process.cwd() : '.';
@@ -124,8 +157,20 @@ export function getLocalDigitalCanopyDependencies(rootDir?: string): HealthDepen
   }
 
   const pkgJson = safeReadJsonFile(path.join(targetDir, 'package.json'));
-  const lockJson = safeReadJsonFile(path.join(targetDir, 'package-lock.json'));
-  const telemetry = extractDigitalCanopyDependencies(pkgJson, lockJson);
+  const lockPath = findAncestorFile(targetDir, 'package-lock.json');
+  const lockJson = lockPath ? safeReadJsonFile(lockPath) : null;
+  const baseTelemetry = extractDigitalCanopyDependencies(pkgJson, lockJson);
+
+  const mergedResolved = resolveInstalledCanopyVersions(
+    targetDir,
+    baseTelemetry.digitalCanopy,
+    baseTelemetry.resolvedDigitalCanopy
+  );
+
+  const telemetry: HealthDependenciesTelemetry =
+    Object.keys(mergedResolved).length > 0
+      ? { digitalCanopy: baseTelemetry.digitalCanopy, resolvedDigitalCanopy: mergedResolved }
+      : { digitalCanopy: baseTelemetry.digitalCanopy };
 
   if (isDefaultCwd) {
     cachedLocalDependencies = telemetry;

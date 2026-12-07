@@ -9,6 +9,7 @@
 | [`@digitalcanopy/ui`](./packages/ui) | `0.1.0` | Shared design tokens, glassmorphism presets, and cross-platform UI primitives (Next.js, Expo, React Native Web). |
 | [`@digitalcanopy/supabase`](./packages/supabase) | `0.1.0` | Shared cross-domain Supabase authentication and client helpers. |
 | [`@digitalcanopy/assets`](./packages/assets) | `0.1.0` | Decoupled asset CDN resolvers and lightweight JSON sprite manifests (Cloudflare R2, Kenney). |
+| [`@digitalcanopy/health`](./packages/health) | `0.2.0` | Canonical `/api/health` telemetry handler, build metadata resolver, `@digitalcanopy/*` dependency extractor, and static JSON CLI emitter. |
 
 ## Monorepo Architecture
 
