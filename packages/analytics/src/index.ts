@@ -8,7 +8,11 @@
  * caller-provided JSON endpoint.
  */
 
-import { createIndexedDbOfflineQueue, type OfflineQueueStore } from './offline-queue';
+import {
+  createIndexedDbOfflineQueue,
+  type BacklogStatus,
+  type OfflineQueueStore,
+} from './offline-queue';
 
 export type AnalyticsEventName =
   | 'pageview'
@@ -41,25 +45,23 @@ export interface AnalyticsClientConfig {
   offlineQueue?: boolean;
   offlineStoreName?: string;
   maxQueueSize?: number;
+  autoHydrate?: boolean;
+  claimLeaseMs?: number;
 }
 
 export interface AnalyticsClient {
   readonly appId: string;
   readonly enabled: boolean;
+  start(): void;
   track(name: AnalyticsEventName, payload?: AnalyticsPayload, path?: string): boolean;
   pageview(path?: string): boolean;
   flush(): Promise<void>;
   teardown(): Promise<void>;
 }
 
-interface QueuedAnalyticsItem {
-  event: AnalyticsEvent;
-  idbKey: number | null;
-  idbPromise?: Promise<number | null>;
-}
-
 const FORBIDDEN_KEY_PATTERN = /(^|_)(email|user_?id|session|token|wallet|ip|cookie|password|secret)(_|$)/i;
 const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{1,80}$/;
+const DEFAULT_CLAIM_LEASE_MS = 30_000;
 
 function normalizeKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -108,6 +110,13 @@ function validatePayload(payload: AnalyticsPayload | undefined): boolean {
   return !hasForbiddenKey(payload);
 }
 
+function unrefTimer(handle: ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>): void {
+  const maybeUnref = (handle as unknown as { unref?: () => void } | null)?.unref;
+  if (typeof maybeUnref === 'function') {
+    maybeUnref.call(handle);
+  }
+}
+
 export function createHttpTransport(endpoint: string): AnalyticsTransport {
   return async (events) => {
     if (!endpoint || events.length === 0) return;
@@ -135,39 +144,54 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
   const batchSize = Math.max(1, Math.min(config.batchSize ?? 10, 50));
   const flushIntervalMs = Math.max(250, config.flushIntervalMs ?? 2000);
   const maxQueueSize = Math.max(1, Math.min(config.maxQueueSize ?? 100, 500));
+  const claimLeaseMs = Math.max(30, config.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS);
   const useOfflineQueue = config.offlineQueue !== false && enabled;
   const offlineStore: OfflineQueueStore | null = useOfflineQueue
     ? createIndexedDbOfflineQueue(appId, config.offlineStoreName)
     : null;
 
-  const queue: QueuedAnalyticsItem[] = [];
+  const memoryQueue: AnalyticsEvent[] = [];
+  const pendingWrites = new Set<Promise<void>>();
   let timer: ReturnType<typeof setInterval> | null = null;
+  let leaseWakeTimer: ReturnType<typeof setTimeout> | null = null;
   let flushChain: Promise<void> = Promise.resolve();
-  let teardownsInProgress = 0;
+  let lifecycleGeneration = 0;
+  let activeGeneration = 0;
   let lifecycleListenersRegistered = false;
 
-  async function resolveKeys(items: QueuedAnalyticsItem[]): Promise<number[]> {
-    const keys: number[] = [];
-    for (const item of items) {
-      if (item.idbKey !== null) {
-        keys.push(item.idbKey);
-      } else if (item.idbPromise) {
-        const key = await item.idbPromise;
-        if (key !== null) {
-          item.idbKey = key;
-          keys.push(key);
-        }
-      }
-    }
-    return keys;
+  function isActiveGeneration(gen?: number): boolean {
+    if (activeGeneration === 0) return false;
+    return gen === undefined ? true : activeGeneration === gen;
   }
 
-  function evictOverflow(): void {
-    if (queue.length <= maxQueueSize) return;
-    const evicted = queue.splice(0, queue.length - maxQueueSize);
-    if (offlineStore?.persistent) {
-      void resolveKeys(evicted).then((keys) => offlineStore.remove(keys));
+  function pushMemory(event: AnalyticsEvent): void {
+    if (memoryQueue.length >= maxQueueSize) {
+      memoryQueue.splice(0, memoryQueue.length - maxQueueSize + 1);
     }
+    memoryQueue.push(event);
+  }
+
+  async function waitForPendingWrites(): Promise<void> {
+    while (pendingWrites.size > 0) {
+      await Promise.all([...pendingWrites]);
+    }
+  }
+
+  async function readCombinedBacklogStatus(): Promise<BacklogStatus> {
+    const hasMemory = memoryQueue.length > 0;
+    if (!offlineStore?.persistent) {
+      return {
+        hasAnyBacklog: hasMemory,
+        hasClaimable: hasMemory,
+        nextLeaseExpiryMs: null,
+      };
+    }
+    const storeStatus = await offlineStore.getBacklogStatus();
+    return {
+      hasAnyBacklog: hasMemory || storeStatus.hasAnyBacklog,
+      hasClaimable: hasMemory || storeStatus.hasClaimable,
+      nextLeaseExpiryMs: storeStatus.nextLeaseExpiryMs,
+    };
   }
 
   const flushOnExit = () => {
@@ -203,64 +227,147 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     lifecycleListenersRegistered = false;
   }
 
-  const hydratePromise: Promise<void> = offlineStore?.persistent
-    ? offlineStore.loadAll().then((stored) => {
-        if (stored.length === 0) return;
-        const hydrated: QueuedAnalyticsItem[] = stored.map((row) => ({
-          event: row.event,
-          idbKey: row.id,
-        }));
-        queue.unshift(...hydrated);
-        evictOverflow();
-        if (teardownsInProgress === 0 && queue.length > 0) {
-          registerLifecycleListeners();
-          if (isBrowserOnline()) {
-            void flush();
-          }
-        }
-      })
-    : Promise.resolve();
+  function clearLeaseWakeTimer(): void {
+    if (leaseWakeTimer) {
+      clearTimeout(leaseWakeTimer);
+      leaseWakeTimer = null;
+    }
+  }
 
   function schedule(): void {
     if (timer || !transport || !enabled) return;
     timer = setInterval(() => {
       void flush();
     }, flushIntervalMs);
-    const maybeUnref = (timer as unknown as { unref?: () => void } | null)?.unref;
-    if (typeof maybeUnref === 'function') {
-      maybeUnref.call(timer);
+    unrefTimer(timer);
+  }
+
+  function scheduleLeaseWakeup(nextLeaseExpiryMs: number): void {
+    clearLeaseWakeTimer();
+    const delay = Math.max(10, nextLeaseExpiryMs - Date.now() + 10);
+    leaseWakeTimer = setTimeout(() => {
+      leaseWakeTimer = null;
+      if (activeGeneration > 0) {
+        void flush();
+      }
+    }, delay);
+    unrefTimer(leaseWakeTimer);
+  }
+
+  function applyBacklogRetention(status: BacklogStatus, gen?: number): void {
+    if (!isActiveGeneration(gen) || !status.hasAnyBacklog) return;
+    registerLifecycleListeners();
+    if (!isBrowserOnline()) return;
+
+    if (status.hasClaimable) {
+      schedule();
+    } else if (status.nextLeaseExpiryMs !== null) {
+      scheduleLeaseWakeup(status.nextLeaseExpiryMs);
     }
+  }
+
+  async function sendWithLeaseRenewal(
+    ids: number[],
+    claimToken: string,
+    events: AnalyticsEvent[]
+  ): Promise<void> {
+    const renewIntervalMs = Math.max(10, Math.floor(claimLeaseMs / 3));
+    const renewHandle = offlineStore?.persistent
+      ? setInterval(() => {
+          void offlineStore.renewLease(ids, claimToken, claimLeaseMs);
+        }, renewIntervalMs)
+      : null;
+
+    if (renewHandle) {
+      unrefTimer(renewHandle);
+    }
+
+    try {
+      await transport!(events);
+    } finally {
+      if (renewHandle) {
+        clearInterval(renewHandle);
+      }
+    }
+  }
+
+  function start(): void {
+    if (!enabled) return;
+    if (activeGeneration > 0) return;
+
+    lifecycleGeneration += 1;
+    const gen = lifecycleGeneration;
+    activeGeneration = gen;
+    if (!offlineStore?.persistent) return;
+
+    const priorFlush = flushChain.catch(() => undefined);
+    void priorFlush.then(async () => {
+      await waitForPendingWrites();
+      if (!isActiveGeneration(gen)) return;
+
+      const status = await readCombinedBacklogStatus();
+      if (!isActiveGeneration(gen) || !status.hasAnyBacklog) return;
+
+      registerLifecycleListeners();
+      if (!isBrowserOnline()) return;
+
+      if (status.hasClaimable) {
+        void flush();
+      } else if (status.nextLeaseExpiryMs !== null) {
+        scheduleLeaseWakeup(status.nextLeaseExpiryMs);
+      }
+    });
   }
 
   async function flush(): Promise<void> {
     if (!transport || !enabled) return;
 
     const run = flushChain.then(async () => {
-      await hydratePromise;
+      await waitForPendingWrites();
 
       if (!isBrowserOnline()) {
-        if (teardownsInProgress === 0 && queue.length > 0) {
-          registerLifecycleListeners();
-        }
+        const status = await readCombinedBacklogStatus();
+        applyBacklogRetention(status);
         return;
       }
 
-      while (queue.length > 0) {
-        const batch = queue.splice(0, batchSize);
-        const batchKeys = offlineStore?.persistent ? await resolveKeys(batch) : [];
+      while (memoryQueue.length > 0) {
+        const events = memoryQueue.splice(0, batchSize);
         try {
-          await transport(batch.map((item) => item.event));
-          if (offlineStore?.persistent && batchKeys.length > 0) {
-            await offlineStore.remove(batchKeys);
-          }
+          await transport(events);
         } catch {
-          queue.unshift(...batch);
-          evictOverflow();
-          break;
+          memoryQueue.unshift(...events);
+          if (memoryQueue.length > maxQueueSize) {
+            memoryQueue.splice(0, memoryQueue.length - maxQueueSize);
+          }
+          if (isActiveGeneration() && memoryQueue.length > 0) schedule();
+          return;
         }
       }
 
-      if (teardownsInProgress === 0 && queue.length > 0) schedule();
+      if (offlineStore?.persistent) {
+        while (true) {
+          const { claimToken, items } = await offlineStore.claimBatch(batchSize, claimLeaseMs);
+          if (items.length === 0) break;
+
+          const ids = items.map((row) => row.id);
+          try {
+            await sendWithLeaseRenewal(
+              ids,
+              claimToken,
+              items.map((row) => row.event)
+            );
+            await offlineStore.remove(ids, claimToken);
+          } catch {
+            await offlineStore.release(ids, claimToken, maxQueueSize);
+            if (isActiveGeneration()) schedule();
+            return;
+          }
+        }
+      }
+
+      const remainingStatus = await readCombinedBacklogStatus();
+      applyBacklogRetention(remainingStatus);
     });
 
     flushChain = run;
@@ -278,47 +385,68 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
       payload: clonePayload(payload),
     };
 
-    const item: QueuedAnalyticsItem = { event, idbKey: null };
-    if (offlineStore?.persistent) {
-      item.idbPromise = offlineStore.enqueue(event).then((key) => {
-        item.idbKey = key;
-        return key;
-      });
+    if (activeGeneration === 0) {
+      lifecycleGeneration += 1;
+      activeGeneration = lifecycleGeneration;
     }
 
     registerLifecycleListeners();
-    queue.push(item);
-    evictOverflow();
 
-    if (queue.length >= batchSize && isBrowserOnline()) {
-      void flush();
+    if (offlineStore?.persistent) {
+      let writePromise: Promise<void>;
+      writePromise = offlineStore
+        .enqueue(event, maxQueueSize)
+        .then((result) => {
+          if (!result.persisted) {
+            pushMemory(event);
+          }
+        })
+        .finally(() => {
+          pendingWrites.delete(writePromise);
+        });
+      pendingWrites.add(writePromise);
+
+      if (isBrowserOnline()) {
+        if (pendingWrites.size >= batchSize) {
+          void flush();
+        } else {
+          schedule();
+        }
+      }
     } else {
-      schedule();
+      pushMemory(event);
+      if (memoryQueue.length >= batchSize && isBrowserOnline()) {
+        void flush();
+      } else {
+        schedule();
+      }
     }
 
     return true;
   }
 
+  if (config.autoHydrate !== false && enabled) {
+    start();
+  }
+
   return {
     appId,
     enabled,
+    start,
     track,
     pageview(path?: string) {
       return track('pageview', undefined, path);
     },
     flush,
     async teardown() {
-      teardownsInProgress += 1;
+      activeGeneration = 0;
       unregisterLifecycleListeners();
+      clearLeaseWakeTimer();
       if (timer) {
         clearInterval(timer);
         timer = null;
       }
-      try {
-        await flush();
-      } finally {
-        teardownsInProgress -= 1;
-      }
+      await flush();
     },
   };
 }

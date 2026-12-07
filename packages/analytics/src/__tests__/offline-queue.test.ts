@@ -2,150 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAnalyticsClient, type AnalyticsEvent } from '../index';
-
-interface FakeRecord {
-  id: number;
-  appId: string;
-  event: AnalyticsEvent;
-}
-
-function createFakeIndexedDb(initialRecords: FakeRecord[] = []) {
-  const stores = new Map<string, { records: FakeRecord[]; nextId: number }>();
-
-  function getBucket(name: string) {
-    let bucket = stores.get(name);
-    if (!bucket) {
-      const cloned = initialRecords.map((r) => ({ ...r, event: structuredClone(r.event) }));
-      const maxId = cloned.reduce((acc, r) => Math.max(acc, r.id), 0);
-      bucket = { records: cloned, nextId: maxId + 1 };
-      stores.set(name, bucket);
-    }
-    return bucket;
-  }
-
-  function makeRequest<T>(executor: () => T, onDone?: () => void) {
-    const req: Record<string, unknown> = {
-      result: undefined,
-      error: null,
-      onsuccess: null,
-      onerror: null,
-      onupgradeneeded: null,
-      onblocked: null,
-      transaction: null,
-    };
-    queueMicrotask(() => {
-      try {
-        req.result = executor();
-        if (typeof req.onsuccess === 'function') {
-          (req.onsuccess as (ev: unknown) => void)({ target: req });
-        }
-        onDone?.();
-      } catch (err) {
-        req.error = err;
-        if (typeof req.onerror === 'function') {
-          (req.onerror as (ev: unknown) => void)({ target: req });
-        }
-        onDone?.();
-      }
-    });
-    return req;
-  }
-
-  const factory = {
-    open(name: string) {
-      const bucket = getBucket(name);
-      const indexNames = new Set(['by_appId']);
-      const objectStoreNames = new Set(['events']);
-
-      const db = {
-        objectStoreNames: { contains: (n: string) => objectStoreNames.has(n) },
-        createObjectStore: () => ({
-          indexNames: { contains: (n: string) => indexNames.has(n) },
-          createIndex: (idx: string) => indexNames.add(idx),
-        }),
-        close: () => {},
-        onclose: null as (() => void) | null,
-        onversionchange: null as (() => void) | null,
-        transaction: () => {
-          let pendingOps = 0;
-          const tx: Record<string, unknown> = {
-            oncomplete: null,
-            onerror: null,
-            onabort: null,
-            objectStore: () => ({
-              indexNames: { contains: (n: string) => indexNames.has(n) },
-              createIndex: (idx: string) => indexNames.add(idx),
-              add: (value: { appId: string; event: AnalyticsEvent }) => {
-                pendingOps += 1;
-                return makeRequest(
-                  () => {
-                    const id = bucket.nextId++;
-                    bucket.records.push({ id, appId: value.appId, event: structuredClone(value.event) });
-                    return id;
-                  },
-                  () => {
-                    pendingOps -= 1;
-                    if (pendingOps === 0 && typeof tx.oncomplete === 'function') {
-                      (tx.oncomplete as () => void)();
-                    }
-                  }
-                );
-              },
-              delete: (id: number) => {
-                pendingOps += 1;
-                return makeRequest(
-                  () => {
-                    const idx = bucket.records.findIndex((r) => r.id === id);
-                    if (idx !== -1) bucket.records.splice(idx, 1);
-                    return undefined;
-                  },
-                  () => {
-                    pendingOps -= 1;
-                    if (pendingOps === 0 && typeof tx.oncomplete === 'function') {
-                      (tx.oncomplete as () => void)();
-                    }
-                  }
-                );
-              },
-              index: () => ({
-                getAll: (range?: { onlyValue?: string }) =>
-                  makeRequest(() => {
-                    if (range?.onlyValue) {
-                      return bucket.records.filter((r) => r.appId === range.onlyValue);
-                    }
-                    return [...bucket.records];
-                  }),
-              }),
-            }),
-          };
-          return tx;
-        },
-      };
-
-      const openReq: Record<string, unknown> = {
-        result: db,
-        onsuccess: null,
-        onerror: null,
-        onupgradeneeded: null,
-        onblocked: null,
-        transaction: db.transaction(),
-      };
-
-      queueMicrotask(() => {
-        if (typeof openReq.onupgradeneeded === 'function') {
-          (openReq.onupgradeneeded as () => void)();
-        }
-        if (typeof openReq.onsuccess === 'function') {
-          (openReq.onsuccess as () => void)();
-        }
-      });
-
-      return openReq;
-    },
-  };
-
-  return { factory, getBucket };
-}
+import { createFakeIndexedDb } from './fake-indexeddb';
 
 describe('@digitalcanopy/analytics IndexedDB offline queue', () => {
   const originalIndexedDb = globalThis.indexedDB;
@@ -186,12 +43,9 @@ describe('@digitalcanopy/analytics IndexedDB offline queue', () => {
     expect(analytics.track('pageview', undefined, '/feed')).toBe(true);
     expect(analytics.track('app_directory_launch', { target: 'hub' }, '/groups')).toBe(true);
 
-    // Wait for async IndexedDB writes to settle while offline
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(fake.getBucket('test_offline_queue').records).toHaveLength(2));
     expect(transport).not.toHaveBeenCalled();
-    expect(fake.getBucket('test_offline_queue').records).toHaveLength(2);
 
-    // Simulate network recovery
     onlineState = true;
     window.dispatchEvent(new Event('online'));
     await vi.waitFor(() => expect(batches.flat()).toHaveLength(2));
@@ -238,11 +92,40 @@ describe('@digitalcanopy/analytics IndexedDB offline queue', () => {
     await vi.waitFor(() => expect(batches.flat()).toHaveLength(1));
     expect(batches[0][0].path).toBe('/audit');
 
-    // Only patchwork's record should be deleted; other-app remains untouched
     const remaining = fake.getBucket('test_hydrate_queue').records;
     expect(remaining).toHaveLength(1);
     expect(remaining[0].appId).toBe('other-app');
     await analytics.teardown();
+  });
+
+  it('waits for IndexedDB transaction completion before resolving offline teardown', async () => {
+    const fake = createFakeIndexedDb([], { holdOnAdd: true });
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = fake.factory;
+
+    onlineState = false;
+    const analytics = createAnalyticsClient({
+      appId: 'cozy',
+      transport: async () => {},
+      offlineStoreName: 'test_tx_commit_queue',
+    });
+
+    expect(analytics.track('pageview', undefined, '/offline-page')).toBe(true);
+    await vi.waitFor(() => expect(fake.heldCount()).toBe(1));
+
+    let teardownSettled = false;
+    const teardownPromise = analytics.teardown().then(() => {
+      teardownSettled = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(teardownSettled).toBe(false);
+
+    fake.flushHeldTransactions();
+    await teardownPromise;
+
+    expect(teardownSettled).toBe(true);
+    expect(fake.getBucket('test_tx_commit_queue').records).toHaveLength(1);
+    expect(fake.getBucket('test_tx_commit_queue').records[0].event.path).toBe('/offline-page');
   });
 
   it('retains events in IndexedDB when transport fails and bounds maxQueueSize', async () => {
