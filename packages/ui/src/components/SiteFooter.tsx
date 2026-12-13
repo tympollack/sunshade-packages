@@ -7,10 +7,31 @@ export interface FooterLink {
   external?: boolean;
 }
 
+export interface SiteFooterTheme {
+  /** Primary brand/focus accent color */
+  accentColor?: string;
+  /** Footer background color */
+  surfaceColor?: string;
+  /** Primary heading/text color */
+  textColor?: string;
+  /** Body/tagline color */
+  mutedColor?: string;
+  /** Metadata/legal secondary text color */
+  secondaryMutedColor?: string;
+  /** Default link color */
+  linkColor?: string;
+  /** Link hover color */
+  linkHoverColor?: string;
+  /** Link color when it belongs to the active origin */
+  activeLinkColor?: string;
+  /** Horizontal divider/border color */
+  dividerColor?: string;
+}
+
 export interface SiteFooterProps {
   /** Highlights or omits target="_blank" for links matching the active site origin */
   currentOrigin?: string;
-  /** Optional tagline override under the SunShade brand mark */
+  /** Optional tagline override under the brand mark */
   tagline?: string;
   /** Optional location line (defaults to "Cincinnati, OH") */
   location?: string;
@@ -24,11 +45,16 @@ export interface SiteFooterProps {
   socialLinks?: FooterLink[];
   /** Optional brand mark ReactNode; falls back to crisp text wordmark */
   brandMark?: React.ReactNode;
-  /** Visual surface variant (defaults to "dark") */
-  variant?: 'dark' | 'light';
+  /** Baseline visual surface variant (defaults to "dark") */
+  variant?: 'dark' | 'light' | 'custom';
+  /** Partial theme overrides. Values may be hex, rgba(), or CSS variable references. */
+  theme?: SiteFooterTheme;
+  /** Copyright holder override (defaults to SunShade Systems, LLC) */
+  copyrightHolder?: string;
   /** Copyright year override (defaults to new Date().getFullYear()) */
   copyrightYear?: number;
   className?: string;
+  style?: React.CSSProperties;
 }
 
 export const DEFAULT_ECOSYSTEM_LINKS: FooterLink[] = [
@@ -44,9 +70,35 @@ export const DEFAULT_LEGAL_LINKS: FooterLink[] = [
   { label: 'EULA & Terms', href: 'https://sunshade.icu/eula' },
 ];
 
+export const SITE_FOOTER_THEMES: Record<'dark' | 'light', Required<SiteFooterTheme>> = {
+  dark: {
+    accentColor: '#CC5500',
+    surfaceColor: '#111111',
+    textColor: '#F9F9F9',
+    mutedColor: '#d4d4d4',
+    secondaryMutedColor: '#a3a3a3',
+    linkColor: '#d4d4d4',
+    linkHoverColor: '#ffffff',
+    activeLinkColor: '#ffffff',
+    dividerColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  light: {
+    accentColor: '#CC5500',
+    surfaceColor: '#F9F9F9',
+    textColor: '#1A1A1A',
+    mutedColor: '#525252',
+    secondaryMutedColor: '#525252',
+    linkColor: '#404040',
+    linkHoverColor: '#1A1A1A',
+    activeLinkColor: '#1A1A1A',
+    dividerColor: '#e5e5e5',
+  },
+};
+
 const DEFAULT_TAGLINE =
   'Community-owned edge infrastructure, zero-extraction civic tools, and the 20-hour builder guild.';
 const DEFAULT_LOCATION = 'Cincinnati, OH';
+const DEFAULT_COPYRIGHT_HOLDER = 'SunShade Systems, LLC';
 
 function normalizeOrigin(value?: string): string | null {
   if (!value) return null;
@@ -106,16 +158,9 @@ function resolveLinkAttributes(
 interface FooterLinkItemProps {
   link: FooterLink;
   normalizedCurrentOrigin: string | null;
-  linkClassName: string;
-  activeLinkClassName: string;
 }
 
-function FooterLinkItem({
-  link,
-  normalizedCurrentOrigin,
-  linkClassName,
-  activeLinkClassName,
-}: FooterLinkItemProps) {
+function FooterLinkItem({ link, normalizedCurrentOrigin }: FooterLinkItemProps) {
   const { isExternal, isActiveOrigin } = resolveLinkAttributes(link, normalizedCurrentOrigin);
 
   return (
@@ -125,9 +170,8 @@ function FooterLinkItem({
       rel={isExternal ? 'noopener noreferrer' : undefined}
       data-active-origin={isActiveOrigin ? 'true' : undefined}
       className={cn(
-        'inline-flex items-center min-h-[32px] min-w-[32px] py-1 text-sm transition-colors rounded-sm',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CC5500]',
-        isActiveOrigin ? activeLinkClassName : linkClassName
+        'canopy-site-footer-link inline-flex items-center min-h-[32px] min-w-[32px] py-1 text-sm transition-colors rounded-sm',
+        'focus-visible:outline-none'
       )}
     >
       {link.label}
@@ -135,9 +179,25 @@ function FooterLinkItem({
   );
 }
 
+type SiteFooterCssProperties = React.CSSProperties & {
+  '--canopy-footer-accent'?: string;
+  '--canopy-footer-surface'?: string;
+  '--canopy-footer-text'?: string;
+  '--canopy-footer-muted'?: string;
+  '--canopy-footer-secondary-muted'?: string;
+  '--canopy-footer-link'?: string;
+  '--canopy-footer-link-hover'?: string;
+  '--canopy-footer-active-link'?: string;
+  '--canopy-footer-divider'?: string;
+};
+
 /**
  * SiteFooter - Standardized, responsive ecosystem footer for SunShade & Digital Canopy web properties.
  * Framework-agnostic React DOM component compatible with Next.js, Vite, and static exports.
+ *
+ * The dark/light variants are accessible baselines, not a closed enum of visual identities.
+ * Consumers can supply partial `theme` overrides or CSS variable references to align the footer
+ * with their product-specific design system without replacing the shared structure or safety logic.
  */
 export function SiteFooter({
   currentOrigin,
@@ -149,10 +209,14 @@ export function SiteFooter({
   socialLinks,
   brandMark,
   variant = 'dark',
+  theme,
+  copyrightHolder = DEFAULT_COPYRIGHT_HOLDER,
   copyrightYear,
   className,
+  style,
 }: SiteFooterProps) {
-  const isDark = variant !== 'light';
+  const baselineTheme = variant === 'light' ? SITE_FOOTER_THEMES.light : SITE_FOOTER_THEMES.dark;
+  const resolvedTheme: Required<SiteFooterTheme> = { ...baselineTheme, ...theme };
   const resolvedYear = copyrightYear ?? new Date().getFullYear();
   const normalizedCurrentOrigin = normalizeOrigin(currentOrigin);
 
@@ -160,26 +224,51 @@ export function SiteFooter({
   const safeLegalLinks = sanitizeLinks(legalLinks);
   const safeSocialLinks = sanitizeLinks(socialLinks);
 
-  const surfaceClasses = isDark
-    ? 'bg-[#111111] border-t border-white/10 text-[#F9F9F9]'
-    : 'bg-[#F9F9F9] border-t border-neutral-200 text-[#1A1A1A]';
+  const footerStyle: SiteFooterCssProperties = {
+    '--canopy-footer-accent': resolvedTheme.accentColor,
+    '--canopy-footer-surface': resolvedTheme.surfaceColor,
+    '--canopy-footer-text': resolvedTheme.textColor,
+    '--canopy-footer-muted': resolvedTheme.mutedColor,
+    '--canopy-footer-secondary-muted': resolvedTheme.secondaryMutedColor,
+    '--canopy-footer-link': resolvedTheme.linkColor,
+    '--canopy-footer-link-hover': resolvedTheme.linkHoverColor,
+    '--canopy-footer-active-link': resolvedTheme.activeLinkColor,
+    '--canopy-footer-divider': resolvedTheme.dividerColor,
+    backgroundColor: 'var(--canopy-footer-surface)',
+    color: 'var(--canopy-footer-text)',
+    borderTopColor: 'var(--canopy-footer-divider)',
+    ...style,
+  };
 
-  const headingClasses = isDark ? 'text-[#F9F9F9]' : 'text-[#1A1A1A]';
-  const mutedClasses = isDark ? 'text-neutral-300' : 'text-neutral-600';
-  const secondaryMutedClasses = isDark ? 'text-neutral-400' : 'text-neutral-600';
-  const linkClasses = isDark
-    ? 'text-neutral-300 hover:text-white'
-    : 'text-neutral-700 hover:text-[#1A1A1A]';
-  const activeLinkClasses = isDark
-    ? 'text-white font-medium'
-    : 'text-[#1A1A1A] font-medium';
-  const dividerClasses = isDark ? 'border-white/10' : 'border-neutral-200';
+  const mutedStyle: React.CSSProperties = { color: 'var(--canopy-footer-muted)' };
+  const secondaryMutedStyle: React.CSSProperties = {
+    color: 'var(--canopy-footer-secondary-muted)',
+  };
+  const dividerStyle: React.CSSProperties = { borderTopColor: 'var(--canopy-footer-divider)' };
 
   return (
     <footer
       role="contentinfo"
-      className={cn('w-full overflow-x-hidden', surfaceClasses, className)}
+      style={footerStyle}
+      className={cn('canopy-site-footer w-full overflow-x-hidden border-t', className)}
     >
+      <style>{`
+        .canopy-site-footer-link {
+          color: var(--canopy-footer-link);
+          text-decoration: none;
+        }
+        .canopy-site-footer-link:hover {
+          color: var(--canopy-footer-link-hover);
+        }
+        .canopy-site-footer-link:focus-visible {
+          outline: 2px solid var(--canopy-footer-accent);
+          outline-offset: 2px;
+        }
+        .canopy-site-footer-link[data-active-origin='true'] {
+          color: var(--canopy-footer-active-link);
+          font-weight: 500;
+        }
+      `}</style>
       <div className="mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {/* Column 1 — Brand */}
@@ -189,16 +278,16 @@ export function SiteFooter({
             ) : (
               <div className="text-xl font-bold tracking-tight">
                 <span>SunShade </span>
-                <span className="text-[#CC5500]">Systems</span>
+                <span style={{ color: 'var(--canopy-footer-accent)' }}>Systems</span>
               </div>
             )}
             {tagline ? (
-              <p className={cn('max-w-sm text-sm leading-relaxed break-words', mutedClasses)}>
+              <p className="max-w-sm text-sm leading-relaxed break-words" style={mutedStyle}>
                 {tagline}
               </p>
             ) : null}
             {location ? (
-              <p className={cn('text-xs font-medium tracking-wide', secondaryMutedClasses)}>
+              <p className="text-xs font-medium tracking-wide" style={secondaryMutedStyle}>
                 {location}
               </p>
             ) : null}
@@ -206,7 +295,7 @@ export function SiteFooter({
 
           {/* Column 2 — Ecosystem */}
           <nav aria-label="Ecosystem" className="min-w-0">
-            <h2 className={cn('mb-3 text-xs font-semibold uppercase tracking-wider', headingClasses)}>
+            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider">
               Ecosystem
             </h2>
             <ul className="space-y-1">
@@ -215,8 +304,6 @@ export function SiteFooter({
                   <FooterLinkItem
                     link={link}
                     normalizedCurrentOrigin={normalizedCurrentOrigin}
-                    linkClassName={linkClasses}
-                    activeLinkClassName={activeLinkClasses}
                   />
                 </li>
               ))}
@@ -226,9 +313,7 @@ export function SiteFooter({
           {/* Column 3 — Legal & Trust */}
           <div className="min-w-0">
             <nav aria-label="Legal and Trust">
-              <h2
-                className={cn('mb-3 text-xs font-semibold uppercase tracking-wider', headingClasses)}
-              >
+              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider">
                 Legal &amp; Trust
               </h2>
               <ul className="space-y-1">
@@ -237,8 +322,6 @@ export function SiteFooter({
                     <FooterLinkItem
                       link={link}
                       normalizedCurrentOrigin={normalizedCurrentOrigin}
-                      linkClassName={linkClasses}
-                      activeLinkClassName={activeLinkClasses}
                     />
                   </li>
                 ))}
@@ -246,15 +329,17 @@ export function SiteFooter({
             </nav>
 
             {safeSocialLinks.length > 0 ? (
-              <nav aria-label="Social links" className={cn('mt-4 border-t pt-4', dividerClasses)}>
+              <nav
+                aria-label="Social links"
+                className="mt-4 border-t pt-4"
+                style={dividerStyle}
+              >
                 <ul className="flex flex-wrap gap-x-4 gap-y-1">
                   {safeSocialLinks.map((link) => (
                     <li key={`${link.label}:${link.href}`}>
                       <FooterLinkItem
                         link={link}
                         normalizedCurrentOrigin={normalizedCurrentOrigin}
-                        linkClassName={linkClasses}
-                        activeLinkClassName={activeLinkClasses}
                       />
                     </li>
                   ))}
@@ -266,16 +351,16 @@ export function SiteFooter({
 
         {/* Bottom Legal Bar */}
         <div
-          className={cn(
-            'mt-10 border-t pt-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3',
-            dividerClasses
-          )}
+          className="mt-10 border-t pt-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
+          style={dividerStyle}
         >
-          <p className={cn('text-xs', secondaryMutedClasses)}>
-            &copy; {resolvedYear} SunShade Systems, LLC. All rights reserved.
+          <p className="text-xs" style={secondaryMutedStyle}>
+            &copy; {resolvedYear} {copyrightHolder}. All rights reserved.
           </p>
           {disclosureNote ? (
-            <p className={cn('text-xs', secondaryMutedClasses)}>{disclosureNote}</p>
+            <p className="text-xs" style={secondaryMutedStyle}>
+              {disclosureNote}
+            </p>
           ) : null}
         </div>
       </div>
