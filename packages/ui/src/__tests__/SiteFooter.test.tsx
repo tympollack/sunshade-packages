@@ -176,6 +176,9 @@ describe('SiteFooter', () => {
     expect(firstLink.className).toContain('min-h-[32px]');
     expect(firstLink.className).toContain('canopy-site-footer-link');
     expect(firstLink.className).toContain('focus-visible:outline-none');
+    const footerStyles = footer.querySelector('style')?.textContent || '';
+    expect(footerStyles).toContain('outline: 2px solid #CC5500');
+    expect(footerStyles).toContain('outline-color: var(--canopy-footer-accent)');
 
     rerender(<SiteFooter variant="light" />);
     const lightFooter = screen.getByRole('contentinfo');

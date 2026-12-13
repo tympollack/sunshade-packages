@@ -42,7 +42,7 @@ yarn add @digitalcanopy/ui
 <SiteFooter
   variant="dark"
   theme={{
-    accentColor: 'var(--color-burnt-orange)',
+    accentColor: 'var(--color-burnt-orange, #f59e0b)',
     surfaceColor: '#020617',
     linkColor: '#cbd5e1',
     dividerColor: 'rgba(148, 163, 184, 0.24)',
