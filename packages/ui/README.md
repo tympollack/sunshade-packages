@@ -32,6 +32,26 @@ yarn add @digitalcanopy/ui
   - Prerequisite: ensure a Chromium-compatible browser is available (run `npx playwright install chromium` once, or have Google Chrome / Microsoft Edge installed, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`).
   - Usage: `npx sunshade-ui-audit --url http://localhost:3000 --routes /,/dashboard`
 
+
+### Dynamic loading and footer theming
+
+`Skeleton` and `SiteFooter` expose product-theme override points instead of assuming a single ecosystem visual identity. Named presets remain available, while consumers can pass exact colors or CSS variable references:
+
+```tsx
+<Skeleton tone="slate" height={120} />
+<SiteFooter
+  variant="dark"
+  theme={{
+    accentColor: 'var(--color-burnt-orange)',
+    surfaceColor: '#020617',
+    linkColor: '#cbd5e1',
+    dividerColor: 'rgba(148, 163, 184, 0.24)',
+  }}
+/>
+```
+
+Ambient `--canopy-skeleton-base` and `--canopy-skeleton-highlight` CSS variables can also define application-wide loading colors without changing individual call sites.
+
 ## Usage
 
 ```tsx

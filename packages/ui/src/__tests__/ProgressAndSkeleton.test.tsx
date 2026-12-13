@@ -145,4 +145,48 @@ describe('Skeleton Primitive Component Suite', () => {
     expect(rectSkel.style.height).toBe('120px');
     expect(rectSkel.className).not.toContain('canopy-shimmer-active');
   });
+
+  it('supports named tone presets through theme CSS variables', () => {
+    render(<Skeleton tone="slate" width={100} height={20} testID="skel-slate" />);
+
+    const skel = screen.getByTestId('skel-slate');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-base')).toBe('rgba(30, 41, 59, 0.68)');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-highlight')).toBe('rgba(100, 116, 139, 0.42)');
+  });
+
+  it('lets consumer themes and CSS variable references override named presets', () => {
+    render(
+      <Skeleton
+        tone="amber"
+        theme={{
+          baseColor: 'var(--links-skeleton-base)',
+          highlightColor: 'rgba(245, 158, 11, 0.36)',
+        }}
+        width={100}
+        height={20}
+        testID="skel-custom"
+      />
+    );
+
+    const skel = screen.getByTestId('skel-custom');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-base')).toBe('var(--links-skeleton-base)');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-highlight')).toBe('rgba(245, 158, 11, 0.36)');
+    expect(skel.style.backgroundColor).toBe('');
+  });
+
+  it('uses the theme base color as the static non-animated background', () => {
+    render(
+      <Skeleton
+        animate={false}
+        theme={{ baseColor: 'rgba(30, 41, 59, 0.72)' }}
+        width={100}
+        height={20}
+        testID="skel-static"
+      />
+    );
+
+    const skel = screen.getByTestId('skel-static');
+    expect(skel.style.backgroundColor).toBe('var(--canopy-skeleton-base, rgba(41, 37, 36, 0.6))');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-base')).toBe('rgba(30, 41, 59, 0.72)');
+  });
 });
