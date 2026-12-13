@@ -271,7 +271,8 @@ export function SiteFooter({
           color: var(--canopy-footer-link-hover);
         }
         .canopy-site-footer-link:focus-visible {
-          outline: 2px solid var(--canopy-footer-accent);
+          outline: 2px solid #CC5500;
+          outline-color: var(--canopy-footer-accent);
           outline-offset: 2px;
         }
         .canopy-site-footer-link[data-active-origin='true'] {
