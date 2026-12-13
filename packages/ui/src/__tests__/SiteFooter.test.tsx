@@ -19,7 +19,7 @@ describe('SiteFooter', () => {
 
     expect(screen.getByText('SunShade')).toBeDefined();
     const systemsAccent = screen.getByText('Systems');
-    expect(systemsAccent.className).toContain('text-[#CC5500]');
+    expect(systemsAccent.style.color).toBe('var(--canopy-footer-accent)');
 
     expect(
       screen.getByText(
@@ -165,8 +165,8 @@ describe('SiteFooter', () => {
     );
 
     const footer = screen.getByRole('contentinfo');
-    expect(footer.className).toContain('bg-[#111111]');
-    expect(footer.className).toContain('border-white/10');
+    expect(footer.style.backgroundColor).toBe('var(--canopy-footer-surface)');
+    expect(footer.style.borderTopColor).toBe('var(--canopy-footer-divider)');
     expect(footer.className).toContain('custom-footer-class');
     expect(screen.getByTestId('custom-brand')).toBeDefined();
     expect(screen.getByText('Custom tagline')).toBeDefined();
@@ -174,15 +174,59 @@ describe('SiteFooter', () => {
 
     const firstLink = screen.getByRole('link', { name: 'The Digital Canopy' });
     expect(firstLink.className).toContain('min-h-[32px]');
-    expect(firstLink.className).toContain('focus-visible:ring-2');
-    expect(firstLink.className).toContain('focus-visible:ring-[#CC5500]');
-    expect(firstLink.className).toContain('text-neutral-300');
+    expect(firstLink.className).toContain('canopy-site-footer-link');
+    expect(firstLink.className).toContain('focus-visible:outline-none');
+    const footerStyles = footer.querySelector('style')?.textContent || '';
+    expect(footerStyles).toContain('outline: 2px solid #CC5500');
+    expect(footerStyles).toContain('outline-color: var(--canopy-footer-accent)');
 
     rerender(<SiteFooter variant="light" />);
     const lightFooter = screen.getByRole('contentinfo');
-    expect(lightFooter.className).toContain('bg-[#F9F9F9]');
-    expect(lightFooter.className).toContain('text-[#1A1A1A]');
-    expect(lightFooter.className).toContain('border-neutral-200');
+    expect(lightFooter.style.backgroundColor).toBe('var(--canopy-footer-surface)');
+    expect(lightFooter.style.color).toBe('var(--canopy-footer-text)');
+    expect(lightFooter.style.borderTopColor).toBe('var(--canopy-footer-divider)');
+    expect(lightFooter.style.getPropertyValue('--canopy-footer-surface')).toBe('#F9F9F9');
+  });
+
+  it('supports partial theme overrides, custom copyright holders, and inline style escape hatches', () => {
+    render(
+      <SiteFooter
+        theme={{
+          accentColor: 'var(--links-accent)',
+          surfaceColor: '#020617',
+          linkColor: '#cbd5e1',
+          linkHoverColor: '#f8fafc',
+          dividerColor: 'rgba(148, 163, 184, 0.24)',
+        }}
+        copyrightHolder="Example Cooperative"
+        copyrightYear={2026}
+        style={{ borderTopWidth: '2px' }}
+      />
+    );
+
+    const footer = screen.getByRole('contentinfo');
+    expect(footer.style.getPropertyValue('--canopy-footer-accent')).toBe('var(--links-accent)');
+    expect(footer.style.getPropertyValue('--canopy-footer-surface')).toBe('#020617');
+    expect(footer.style.getPropertyValue('--canopy-footer-link')).toBe('#cbd5e1');
+    expect(footer.style.getPropertyValue('--canopy-footer-link-hover')).toBe('#f8fafc');
+    expect(footer.style.getPropertyValue('--canopy-footer-divider')).toBe('rgba(148, 163, 184, 0.24)');
+    expect(footer.style.borderTopWidth).toBe('2px');
+    expect(screen.getByText('© 2026 Example Cooperative. All rights reserved.')).toBeDefined();
+  });
+
+  it('retains baseline theme defaults when override fields are explicitly undefined', () => {
+    render(
+      <SiteFooter
+        theme={{
+          textColor: undefined,
+          linkColor: '#cbd5e1',
+        }}
+      />
+    );
+
+    const footer = screen.getByRole('contentinfo');
+    expect(footer.style.getPropertyValue('--canopy-footer-text')).toBe('#F9F9F9');
+    expect(footer.style.getPropertyValue('--canopy-footer-link')).toBe('#cbd5e1');
   });
 
   it('renders cleanly within a 320px compact viewport without fixed overflow widths', () => {
