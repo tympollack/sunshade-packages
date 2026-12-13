@@ -216,7 +216,17 @@ export function SiteFooter({
   style,
 }: SiteFooterProps) {
   const baselineTheme = variant === 'light' ? SITE_FOOTER_THEMES.light : SITE_FOOTER_THEMES.dark;
-  const resolvedTheme: Required<SiteFooterTheme> = { ...baselineTheme, ...theme };
+  const resolvedTheme: Required<SiteFooterTheme> = {
+    accentColor: theme?.accentColor ?? baselineTheme.accentColor,
+    surfaceColor: theme?.surfaceColor ?? baselineTheme.surfaceColor,
+    textColor: theme?.textColor ?? baselineTheme.textColor,
+    mutedColor: theme?.mutedColor ?? baselineTheme.mutedColor,
+    secondaryMutedColor: theme?.secondaryMutedColor ?? baselineTheme.secondaryMutedColor,
+    linkColor: theme?.linkColor ?? baselineTheme.linkColor,
+    linkHoverColor: theme?.linkHoverColor ?? baselineTheme.linkHoverColor,
+    activeLinkColor: theme?.activeLinkColor ?? baselineTheme.activeLinkColor,
+    dividerColor: theme?.dividerColor ?? baselineTheme.dividerColor,
+  };
   const resolvedYear = copyrightYear ?? new Date().getFullYear();
   const normalizedCurrentOrigin = normalizeOrigin(currentOrigin);
 

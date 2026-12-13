@@ -171,6 +171,22 @@ describe('Skeleton Primitive Component Suite', () => {
     const skel = screen.getByTestId('skel-custom');
     expect(skel.style.getPropertyValue('--canopy-skeleton-base')).toBe('var(--links-skeleton-base)');
     expect(skel.style.getPropertyValue('--canopy-skeleton-highlight')).toBe('rgba(245, 158, 11, 0.36)');
+    expect(skel.style.backgroundColor).toBe('');
+  });
+
+  it('uses the theme base color as the static non-animated background', () => {
+    render(
+      <Skeleton
+        animate={false}
+        theme={{ baseColor: 'rgba(30, 41, 59, 0.72)' }}
+        width={100}
+        height={20}
+        testID="skel-static"
+      />
+    );
+
+    const skel = screen.getByTestId('skel-static');
     expect(skel.style.backgroundColor).toBe('var(--canopy-skeleton-base, rgba(41, 37, 36, 0.6))');
+    expect(skel.style.getPropertyValue('--canopy-skeleton-base')).toBe('rgba(30, 41, 59, 0.72)');
   });
 });

@@ -211,6 +211,21 @@ describe('SiteFooter', () => {
     expect(screen.getByText('© 2026 Example Cooperative. All rights reserved.')).toBeDefined();
   });
 
+  it('retains baseline theme defaults when override fields are explicitly undefined', () => {
+    render(
+      <SiteFooter
+        theme={{
+          textColor: undefined,
+          linkColor: '#cbd5e1',
+        }}
+      />
+    );
+
+    const footer = screen.getByRole('contentinfo');
+    expect(footer.style.getPropertyValue('--canopy-footer-text')).toBe('#F9F9F9');
+    expect(footer.style.getPropertyValue('--canopy-footer-link')).toBe('#cbd5e1');
+  });
+
   it('renders cleanly within a 320px compact viewport without fixed overflow widths', () => {
     const compact = VIEWPORT_PRESETS.compact;
     const { container } = render(

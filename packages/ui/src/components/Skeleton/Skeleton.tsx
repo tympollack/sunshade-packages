@@ -104,7 +104,9 @@ export function Skeleton({
   const inlineStyles: SkeletonCssProperties = {
     width: typeof width === 'number' ? `${width}px` : width,
     height: typeof height === 'number' ? `${height}px` : height,
-    backgroundColor: `var(--canopy-skeleton-base, ${DEFAULT_SKELETON_THEME.baseColor})`,
+    ...(animate
+      ? {}
+      : { backgroundColor: `var(--canopy-skeleton-base, ${DEFAULT_SKELETON_THEME.baseColor})` }),
     ...cssVariables,
     ...style,
   };
