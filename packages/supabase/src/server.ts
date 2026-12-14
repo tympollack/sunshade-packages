@@ -6,13 +6,10 @@ import {
 import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-js';
 import {
   SSO_DOMAIN,
-  buildOrphanedChunkDeletions,
-  emitCookieSizeWarning,
-  findOrphanedAuthTokenChunks,
   isLocalHostname,
   isSunShadeHostname,
+  prepareSetAllCookies,
   type CookieToSet,
-  type NormalizedCookieToSet,
   type SupabaseLogger,
 } from './cookies';
 
@@ -69,38 +66,18 @@ export function createServerClient<
     getAll: userGetAll,
     setAll: async (cookiesToSet: CookieToSet[], headers: Record<string, string>) => {
       const existingCookies = (await userGetAll()) ?? [];
-      const orphanedNames = findOrphanedAuthTokenChunks(existingCookies, cookiesToSet);
-
-      emitCookieSizeWarning(cookiesToSet, {
+      const allCookiesToWrite = prepareSetAllCookies(cookiesToSet, existingCookies, {
+        isServer: true,
+        isSunShadeDomain,
+        isSecure,
+        cookieOptions: options.cookieOptions,
         logger: options.logger,
         warningThresholdBytes: options.warningThresholdBytes,
         singleCookieWarningBytes: options.singleCookieWarningBytes,
       });
 
       if (!userSetAll) return;
-
-      const normalizedWrites: NormalizedCookieToSet[] = cookiesToSet.map(
-        ({ name, value, options: itemOptions = {} }) => ({
-          name,
-          value,
-          options: {
-            path: basePath,
-            sameSite: 'lax',
-            secure: isSecure,
-            ...(isSunShadeDomain ? { domain: SSO_DOMAIN } : {}),
-            ...options.cookieOptions,
-            ...itemOptions,
-          },
-        })
-      );
-
-      const deletions = buildOrphanedChunkDeletions(orphanedNames, {
-        isSunShadeDomain,
-        isSecure,
-        path: basePath,
-      });
-
-      await userSetAll([...normalizedWrites, ...deletions], headers);
+      await userSetAll(allCookiesToWrite, headers);
     },
   };
 

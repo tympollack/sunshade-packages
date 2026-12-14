@@ -1,4 +1,4 @@
-import type { CookieOptions } from '@supabase/ssr';
+import type { CookieOptions, CookieOptionsWithName } from '@supabase/ssr';
 
 export const SSO_DOMAIN = '.sunshade.icu';
 export const AUTH_TOKEN_CHUNK_REGEX = /^sb-([a-z0-9]+)-auth-token\.(\d+)$/;
@@ -52,9 +52,24 @@ export function getCookieByteLength(name: string, value: string): number {
   return textEncoder.encode(`${encodeURIComponent(name)}=${encodeURIComponent(value)}`).length;
 }
 
+export function isDeletionCookie(cookie: CookieToSet): boolean {
+  if (cookie.value === '' || cookie.options?.maxAge === 0) {
+    return true;
+  }
+  if (cookie.options?.expires !== undefined) {
+    return new Date(cookie.options.expires).getTime() <= Date.now();
+  }
+  return false;
+}
+
 /**
  * Identifies numbered `sb-<ref>-auth-token.<index>` cookies present in existingCookies
  * that are no longer present in cookiesToSet for an auth-token write on the same ref.
+ *
+ * NOTE: Only call this when `cookiesToSet` represents the complete chunk set (e.g. browser
+ * `setItem`) or when an unchunked `sb-<ref>-auth-token` replaces numbered chunks. On SSR server
+ * updates, `@supabase/ssr` omits unchanged chunks from `cookiesToSet` and emits explicit
+ * `maxAge: 0` deletions for removed chunks.
  */
 export function findOrphanedAuthTokenChunks(
   existingCookies: readonly { name: string }[],
@@ -169,10 +184,7 @@ export function emitCookieSizeWarning(
     options?.singleCookieWarningBytes ?? DEFAULT_SINGLE_COOKIE_WARNING_BYTES;
 
   const sbCookies = cookiesToSet.filter(
-    (c) =>
-      c.name.startsWith('sb-') &&
-      c.value.length > 0 &&
-      c.options?.maxAge !== 0
+    (c) => c.name.startsWith('sb-') && !isDeletionCookie(c)
   );
 
   const breakdown: CookieByteBreakdown[] = sbCookies.map((c) => ({
@@ -218,4 +230,144 @@ export function emitCookieSizeWarning(
     authChunkCount,
     cookies: breakdown,
   };
+}
+
+/**
+ * Normalizes outgoing `@supabase/ssr` cookies, preserves explicit host-only vs domain-scoped
+ * deletions, strips `cookieOptions.name` so Next.js `ResponseCookies` keeps chunk names intact,
+ * appends missing-scope / orphaned chunk deletions, and runs size telemetry.
+ */
+export function prepareSetAllCookies(
+  cookiesToSet: readonly CookieToSet[],
+  existingCookies: readonly { name: string; value?: string }[],
+  config: {
+    isServer: boolean;
+    isSunShadeDomain: boolean;
+    isSecure: boolean;
+    cookieOptions?: CookieOptionsWithName;
+    logger?: SupabaseLogger;
+    warningThresholdBytes?: number;
+    singleCookieWarningBytes?: number;
+  }
+): NormalizedCookieToSet[] {
+  const { name: _omitConfiguredName, domain: configuredDomain, ...safeDefaults } =
+    config.cookieOptions ?? {};
+  const basePath = safeDefaults.path || '/';
+  const effectiveDomain = configuredDomain ?? (config.isSunShadeDomain ? SSO_DOMAIN : undefined);
+  const epoch = new Date(0);
+
+  // Measure effective resulting sb-* cookies so partial server updates still detect >1 chunk / >4KB
+  const resultingSbCookies = new Map<string, CookieToSet>();
+  if (config.isServer) {
+    for (const existing of existingCookies) {
+      if (existing.name.startsWith('sb-') && typeof existing.value === 'string' && existing.value.length > 0) {
+        resultingSbCookies.set(existing.name, { name: existing.name, value: existing.value });
+      }
+    }
+  }
+  for (const incoming of cookiesToSet) {
+    if (!incoming.name.startsWith('sb-')) continue;
+    if (isDeletionCookie(incoming)) {
+      resultingSbCookies.delete(incoming.name);
+    } else {
+      resultingSbCookies.set(incoming.name, incoming);
+    }
+  }
+  emitCookieSizeWarning(Array.from(resultingSbCookies.values()), {
+    logger: config.logger,
+    warningThresholdBytes: config.warningThresholdBytes,
+    singleCookieWarningBytes: config.singleCookieWarningBytes,
+  });
+
+  const normalizedWrites: NormalizedCookieToSet[] = [];
+  const emittedDeletions = new Set<string>(); // `${name}::${domain ?? 'host'}`
+
+  for (const cookie of cookiesToSet) {
+    const { name: _omitItemName, ...safeItemOptions } = (cookie.options ?? {}) as CookieOptionsWithName;
+    if (isDeletionCookie(cookie)) {
+      // Preserve upstream deletion scope verbatim: omitted `domain` means host-only.
+      const deletionOpts: CookieOptions = {
+        path: basePath,
+        sameSite: 'lax',
+        secure: config.isSecure,
+        ...safeDefaults,
+        ...safeItemOptions,
+        maxAge: safeItemOptions.maxAge ?? 0,
+        expires: safeItemOptions.expires ?? epoch,
+      };
+      emittedDeletions.add(`${cookie.name}::${deletionOpts.domain ?? 'host'}`);
+      normalizedWrites.push({
+        name: cookie.name,
+        value: '',
+        options: deletionOpts,
+      });
+    } else {
+      normalizedWrites.push({
+        name: cookie.name,
+        value: cookie.value,
+        options: {
+          path: basePath,
+          sameSite: 'lax',
+          secure: config.isSecure,
+          ...(effectiveDomain ? { domain: effectiveDomain } : {}),
+          ...safeDefaults,
+          ...safeItemOptions,
+        },
+      });
+    }
+  }
+
+  // Determine orphaned chunk names to delete across both scopes
+  let orphanedNames: string[];
+  if (!config.isServer) {
+    // Browser storage always writes the full chunk set for an auth token.
+    orphanedNames = findOrphanedAuthTokenChunks(existingCookies, cookiesToSet);
+  } else {
+    // On the server, @supabase/ssr omits unchanged chunks and emits explicit deletions for removed ones.
+    // Only infer orphaned numbered chunks if an unchunked `sb-<ref>-auth-token` write replaces them.
+    const unchunkedRefs = new Set<string>();
+    const hasNumberedWrite = new Set<string>();
+    for (const c of cookiesToSet) {
+      const chunkMatch = AUTH_TOKEN_CHUNK_REGEX.exec(c.name);
+      if (chunkMatch?.[1]) {
+        hasNumberedWrite.add(chunkMatch[1]);
+        continue;
+      }
+      const baseMatch = AUTH_TOKEN_BASE_REGEX.exec(c.name);
+      if (baseMatch?.[1] && !isDeletionCookie(c)) {
+        unchunkedRefs.add(baseMatch[1]);
+      }
+    }
+    orphanedNames = [];
+    if (unchunkedRefs.size > 0) {
+      for (const existing of existingCookies) {
+        const match = AUTH_TOKEN_CHUNK_REGEX.exec(existing.name);
+        if (match && unchunkedRefs.has(match[1]) && !hasNumberedWrite.has(match[1])) {
+          orphanedNames.push(existing.name);
+        }
+      }
+    }
+  }
+
+  // Ensure any explicit auth-token deletion also clears the complementary scope if missing
+  for (const cookie of cookiesToSet) {
+    if (isDeletionCookie(cookie) && AUTH_TOKEN_BASE_REGEX.test(cookie.name)) {
+      if (!orphanedNames.includes(cookie.name)) {
+        orphanedNames.push(cookie.name);
+      }
+    }
+  }
+
+  const extraDeletions = buildOrphanedChunkDeletions(orphanedNames, {
+    isSunShadeDomain: config.isSunShadeDomain,
+    isSecure: config.isSecure,
+    path: basePath,
+  }).filter((del) => {
+    const key = `${del.name}::${del.options.domain ?? 'host'}`;
+    if (emittedDeletions.has(key)) return false;
+    emittedDeletions.add(key);
+    return true;
+  });
+
+  return [...normalizedWrites, ...extraDeletions];
 }

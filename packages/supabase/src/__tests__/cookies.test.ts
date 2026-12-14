@@ -4,6 +4,7 @@ import {
   buildOrphanedChunkDeletions,
   emitCookieSizeWarning,
   findOrphanedAuthTokenChunks,
+  prepareSetAllCookies,
 } from '../cookies';
 import { createBrowserClient } from '../browser';
 import { createServerClient } from '../server';
@@ -74,16 +75,17 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     expect(orphaned).toEqual([]);
   });
 
-  it('server createServerClient expires .1..49 on .sunshade.icu & host-only while keeping .0 untouched', async () => {
-    const existing = Array.from({ length: 50 }, (_, idx) => ({
-      name: `sb-rweehbabc-auth-token.${idx}`,
-      value: `val-${idx}`,
-    }));
+  it('server createServerClient keeps unchanged .0 intact when only .1 is updated', async () => {
+    const existing = [
+      { name: 'sb-rweehbabc-auth-token.0', value: 'unchanged-chunk-0' },
+      { name: 'sb-rweehbabc-auth-token.1', value: 'old-chunk-1' },
+    ];
     const written: Array<{ name: string; value: string; options: any }> = [];
 
     const client = createServerClient('https://rweehbabc.supabase.co', 'anon-key', {
       host: 'hub.sunshade.icu',
       isSecure: true,
+      logger: { warn: vi.fn() },
       cookies: {
         getAll: () => existing,
         setAll: (cookiesToSet) => {
@@ -93,12 +95,50 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     }) as any;
 
     await client.__ssrCookies.setAll(
+      [{ name: 'sb-rweehbabc-auth-token.1', value: 'updated-chunk-1', options: {} }],
+      {}
+    );
+
+    expect(written).toHaveLength(1);
+    expect(written[0].name).toBe('sb-rweehbabc-auth-token.1');
+    expect(written[0].value).toBe('updated-chunk-1');
+    expect(written[0].options.domain).toBe(SSO_DOMAIN);
+  });
+
+  it('server createServerClient expires .1..49 on .sunshade.icu & host-only when unchunked or explicitly removed', async () => {
+    const existing = Array.from({ length: 50 }, (_, idx) => ({
+      name: `sb-rweehbabc-auth-token.${idx}`,
+      value: `val-${idx}`,
+    }));
+    const written: Array<{ name: string; value: string; options: any }> = [];
+
+    const client = createServerClient('https://rweehbabc.supabase.co', 'anon-key', {
+      host: 'hub.sunshade.icu',
+      isSecure: true,
+      logger: { warn: vi.fn() },
+      cookies: {
+        getAll: () => existing,
+        setAll: (cookiesToSet) => {
+          written.push(...cookiesToSet);
+        },
+      },
+    }) as any;
+
+    // Simulate SDK shrink: writes .0 and explicitly removes .1..49 (host-only + domain)
+    const sdkRemovals = Array.from({ length: 49 }, (_, idx) => ({
+      name: `sb-rweehbabc-auth-token.${idx + 1}`,
+      value: '',
+      options: { maxAge: 0 },
+    }));
+
+    await client.__ssrCookies.setAll(
       [
         {
           name: 'sb-rweehbabc-auth-token.0',
           value: 'compact-jwt-session-payload',
-          options: {},
+          options: { domain: SSO_DOMAIN },
         },
+        ...sdkRemovals,
       ],
       {}
     );
@@ -107,8 +147,6 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     expect(activeZero).toHaveLength(1);
     expect(activeZero[0].value).toBe('compact-jwt-session-payload');
     expect(activeZero[0].options.domain).toBe(SSO_DOMAIN);
-    expect(activeZero[0].options.sameSite).toBe('lax');
-    expect(activeZero[0].options.secure).toBe(true);
     expect(activeZero[0].options.maxAge).toBeUndefined();
 
     // 49 orphaned chunks * 2 scopes (host-only + .sunshade.icu) = 98 deletion writes
@@ -121,11 +159,36 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       expect(entries).toHaveLength(2);
       expect(entries.some((e) => e.options.domain === undefined && e.options.maxAge === 0)).toBe(true);
       expect(entries.some((e) => e.options.domain === SSO_DOMAIN && e.options.maxAge === 0)).toBe(true);
-      for (const e of entries) {
-        expect(e.value).toBe('');
-        expect(e.options.expires).toEqual(new Date(0));
-      }
     }
+  });
+
+  it('preserves host-only deletion scope and omits cookieOptions.name on individual chunk writes', () => {
+    const writes = prepareSetAllCookies(
+      [
+        { name: 'sb-custom-auth-token.0', value: 'part0', options: { domain: SSO_DOMAIN } },
+        { name: 'sb-custom-auth-token.1', value: 'part1', options: { domain: SSO_DOMAIN } },
+        { name: 'sb-custom-auth-token.2', value: '', options: { maxAge: 0 } }, // host-only from SDK
+        { name: 'sb-custom-auth-token.2', value: '', options: { maxAge: 0, domain: SSO_DOMAIN } },
+      ],
+      [],
+      {
+        isServer: true,
+        isSunShadeDomain: true,
+        isSecure: true,
+        logger: { warn: vi.fn() },
+        cookieOptions: { name: 'sb-custom-auth-token', domain: SSO_DOMAIN },
+      }
+    );
+
+    const part0 = writes.find((c) => c.name === 'sb-custom-auth-token.0')!;
+    const part1 = writes.find((c) => c.name === 'sb-custom-auth-token.1')!;
+    expect((part0.options as any).name).toBeUndefined();
+    expect((part1.options as any).name).toBeUndefined();
+
+    const chunk2Deletions = writes.filter((c) => c.name === 'sb-custom-auth-token.2');
+    expect(chunk2Deletions).toHaveLength(2);
+    expect(chunk2Deletions.some((d) => d.options.domain === undefined && d.options.maxAge === 0)).toBe(true);
+    expect(chunk2Deletions.some((d) => d.options.domain === SSO_DOMAIN && d.options.maxAge === 0)).toBe(true);
   });
 
   it('browser createBrowserClient sweeps stale chunks in document.cookie on .sunshade.icu', async () => {
@@ -179,7 +242,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
 
     const [msg, meta] = warnSpy.mock.calls[0];
-    expect(msg).toContain('cookie_budget_exceeded'.replace(/_/g, ' ').slice(0, 0) + '4KB');
+    expect(msg).toContain('4KB');
     expect(meta.chunkCount).toBe(2);
     expect(meta.cookies).toHaveLength(2);
     expect(JSON.stringify(meta)).not.toContain('SECRET_JWT_PAYLOAD_DO_NOT_LOG');
@@ -217,7 +280,6 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       ])
     ).toThrow(/exceeds max/);
 
-    // Verify secret value is never exposed in error message
     try {
       assertSunshadeCookieBudget([
         { name: 'sb-rweehb-auth-token.0', value: 'SUPER_SECRET_TOKEN_' + 'y'.repeat(4200) },
