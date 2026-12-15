@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CookieOptions } from '@supabase/ssr';
-import { createServerClient } from '../server';
+import { applySetCookiesToHeaders, createServerClient } from '../server';
 import { SSO_DOMAIN } from '../cookies';
 
 interface StoredCookie {
@@ -289,5 +289,98 @@ describe('Real @supabase/ssr integration across requests', () => {
     expect(customFinal?.options.maxAge).toBe(0);
     expect(customFinal?.options.domain).toBe('votary.app');
     expect(customStore.jar.filter((c) => c.domain === 'votary.app')).toHaveLength(0);
+  });
+
+  it('evicts legacy host-only tail chunks on custom domains when shrinking via applySetCookiesToHeaders', async () => {
+    const jar: StoredCookie[] = [];
+    const emittedSetCookieHeaders: string[] = [];
+
+    function parseSetCookie(header: string) {
+      const segments = header.split(';').map((s) => s.trim());
+      const [nv, ...attrs] = segments;
+      const eq = nv.indexOf('=');
+      const name = decodeURIComponent(nv.slice(0, eq));
+      const value = decodeURIComponent(nv.slice(eq + 1));
+      let domain: string | undefined;
+      let maxAge: number | undefined;
+      for (const attr of attrs) {
+        const [k, v] = attr.split('=');
+        if (k.toLowerCase() === 'domain') domain = v;
+        if (k.toLowerCase() === 'max-age') maxAge = Number(v);
+      }
+      return { name, value, domain, maxAge };
+    }
+
+    const headersAdapter = {
+      append: (headerName: string, headerValue: string) => {
+        if (headerName.toLowerCase() !== 'set-cookie') return;
+        emittedSetCookieHeaders.push(headerValue);
+        const parsed = parseSetCookie(headerValue);
+        const isDelete = parsed.maxAge === 0 || parsed.value === '';
+        const idx = jar.findIndex((c) => c.name === parsed.name && c.domain === parsed.domain);
+        if (isDelete) {
+          if (idx !== -1) jar.splice(idx, 1);
+        } else if (idx !== -1) {
+          jar[idx] = { name: parsed.name, value: parsed.value, domain: parsed.domain };
+        } else {
+          jar.push({ name: parsed.name, value: parsed.value, domain: parsed.domain });
+        }
+      },
+      set: vi.fn(),
+    };
+
+    const jwt = makeFakeJwt({ sub: 'user-4', exp: Math.floor(Date.now() / 1000) + 3600 });
+    let activeMeta: Record<string, string> = { blob: 'A'.repeat(2500), tail: 'B'.repeat(2500) };
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        activeMeta = { compact: 'ok' };
+      }
+      return new Response(
+        JSON.stringify({
+          id: 'user-4',
+          aud: 'authenticated',
+          role: 'authenticated',
+          email: 'custom-shrink@votary.app',
+          user_metadata: activeMeta,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+
+    const createClient = () =>
+      createServerClient('https://proj.supabase.co', 'anon-key', {
+        host: 'votary.app',
+        isSecure: true,
+        logger: { warn: vi.fn() },
+        cookieOptions: { domain: 'votary.app' },
+        global: { fetch: fetchMock as unknown as typeof fetch },
+        cookies: {
+          getAll: () => jar.map(({ name, value }) => ({ name, value })),
+          setAll: (cookiesToSet, cacheHeaders) => {
+            applySetCookiesToHeaders(headersAdapter, cookiesToSet, cacheHeaders);
+          },
+        },
+      });
+
+    // Establish 3-chunk session on votary.app, then add a leftover host-only .2 from pre-migration
+    await createClient().auth.setSession({ access_token: jwt, refresh_token: 'refresh-4' });
+    const domainChunk2 = jar.find((c) => c.name === 'sb-proj-auth-token.2');
+    expect(domainChunk2).toBeDefined();
+    jar.push({ name: 'sb-proj-auth-token.2', value: domainChunk2!.value, domain: undefined });
+
+    // Shrink session down to single unchunked cookie -> both votary.app and host-only .2 must be deleted
+    emittedSetCookieHeaders.length = 0;
+    const { error } = await createClient().auth.updateUser({ data: { compact: 'ok' } });
+    expect(error).toBeNull();
+
+    expect(jar.filter((c) => c.name === 'sb-proj-auth-token.2')).toHaveLength(0);
+    expect(jar.filter((c) => c.name === 'sb-proj-auth-token.1')).toHaveLength(0);
+    expect(jar.filter((c) => c.name === 'sb-proj-auth-token.0')).toHaveLength(0);
+    expect(jar.find((c) => c.name === 'sb-proj-auth-token')?.domain).toBe('votary.app');
+
+    const chunk2Headers = emittedSetCookieHeaders.filter((h) => h.startsWith('sb-proj-auth-token.2='));
+    expect(chunk2Headers.some((h) => h.includes('Domain=votary.app') && h.includes('Max-Age=0'))).toBe(true);
+    expect(chunk2Headers.some((h) => !h.includes('Domain=') && h.includes('Max-Age=0'))).toBe(true);
   });
 });
