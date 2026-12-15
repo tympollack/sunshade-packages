@@ -108,7 +108,8 @@ export function findOrphanedAuthTokenChunks(
 
 /**
  * Builds maxAge: 0 / expires: epoch deletion cookies for orphaned chunks across
- * both `.sunshade.icu` and host-only scopes so stale chunks are evicted immediately.
+ * the active domain scope (`.sunshade.icu` or custom domain when configured) and host-only scope
+ * so stale chunks are evicted immediately without emitting unrelated domains on preview hosts.
  */
 export function buildOrphanedChunkDeletions(
   orphanedNames: readonly string[],
@@ -116,12 +117,14 @@ export function buildOrphanedChunkDeletions(
     isSunShadeDomain: boolean;
     isSecure: boolean;
     path?: string;
+    domain?: string;
   }
 ): NormalizedCookieToSet[] {
   if (!orphanedNames.length) return [];
 
   const path = options.path || '/';
   const epoch = new Date(0);
+  const effectiveDomain = options.domain ?? (options.isSunShadeDomain ? SSO_DOMAIN : undefined);
   const deletions: NormalizedCookieToSet[] = [];
 
   for (const name of orphanedNames) {
@@ -136,12 +139,18 @@ export function buildOrphanedChunkDeletions(
         secure: options.isSecure,
       },
     };
+
+    if (!effectiveDomain) {
+      deletions.push(hostOnlyDeletion);
+      continue;
+    }
+
     const domainDeletion: NormalizedCookieToSet = {
       name,
       value: '',
       options: {
         path,
-        domain: SSO_DOMAIN,
+        domain: effectiveDomain,
         maxAge: 0,
         expires: epoch,
         sameSite: 'lax',
@@ -149,13 +158,9 @@ export function buildOrphanedChunkDeletions(
       },
     };
 
-    // Place the primary scope second so stores keyed solely by cookie name (e.g. Next.js cookies())
-    // retain the active scope while raw Set-Cookie handlers emit both headers.
-    if (options.isSunShadeDomain) {
-      deletions.push(hostOnlyDeletion, domainDeletion);
-    } else {
-      deletions.push(domainDeletion, hostOnlyDeletion);
-    }
+    // Place the primary domain scope second so stores keyed solely by cookie name (e.g. Next.js
+    // ResponseCookies) retain the active domain deletion while raw Set-Cookie handlers emit both.
+    deletions.push(hostOnlyDeletion, domainDeletion);
   }
 
   return deletions;
@@ -279,8 +284,9 @@ export function prepareSetAllCookies(
     singleCookieWarningBytes: config.singleCookieWarningBytes,
   });
 
-  const normalizedWrites: NormalizedCookieToSet[] = [];
-  const emittedDeletions = new Set<string>(); // `${name}::${domain ?? 'host'}`
+  const normalizedDeletions: NormalizedCookieToSet[] = [];
+  const normalizedSetWrites: NormalizedCookieToSet[] = [];
+  const emittedDeletions = new Set<string>(); // `${name}::${path}::${domain ?? 'host'}`
 
   for (const cookie of cookiesToSet) {
     const { name: _omitItemName, ...safeItemOptions } = (cookie.options ?? {}) as CookieOptionsWithName;
@@ -295,14 +301,16 @@ export function prepareSetAllCookies(
         maxAge: safeItemOptions.maxAge ?? 0,
         expires: safeItemOptions.expires ?? epoch,
       };
-      emittedDeletions.add(`${cookie.name}::${deletionOpts.domain ?? 'host'}`);
-      normalizedWrites.push({
+      emittedDeletions.add(
+        `${cookie.name}::${deletionOpts.path || '/'}::${deletionOpts.domain ?? 'host'}`
+      );
+      normalizedDeletions.push({
         name: cookie.name,
         value: '',
         options: deletionOpts,
       });
     } else {
-      normalizedWrites.push({
+      normalizedSetWrites.push({
         name: cookie.name,
         value: cookie.value,
         options: {
@@ -362,12 +370,36 @@ export function prepareSetAllCookies(
     isSunShadeDomain: config.isSunShadeDomain,
     isSecure: config.isSecure,
     path: basePath,
+    domain: effectiveDomain,
   }).filter((del) => {
-    const key = `${del.name}::${del.options.domain ?? 'host'}`;
+    const key = `${del.name}::${del.options.path || '/'}::${del.options.domain ?? 'host'}`;
     if (emittedDeletions.has(key)) return false;
     emittedDeletions.add(key);
     return true;
   });
 
-  return [...normalizedWrites, ...extraDeletions];
+  // Order deletions per (name, path) so complementary deletions come first and the primary
+  // effectiveDomain (or host-only when effectiveDomain is undefined) deletion is always last.
+  // Name-keyed stores like Next.js ResponseCookies keep only the final entry per name.
+  const deletionBuckets = new Map<string, NormalizedCookieToSet[]>();
+  for (const del of [...normalizedDeletions, ...extraDeletions]) {
+    const bucketKey = `${del.name}::${del.options.path || '/'}`;
+    const bucket = deletionBuckets.get(bucketKey);
+    if (bucket) {
+      bucket.push(del);
+    } else {
+      deletionBuckets.set(bucketKey, [del]);
+    }
+  }
+  const allDeletions: NormalizedCookieToSet[] = [];
+  for (const bucket of deletionBuckets.values()) {
+    bucket.sort((a, b) => {
+      const aIsPrimary = (a.options.domain ?? undefined) === effectiveDomain ? 1 : 0;
+      const bIsPrimary = (b.options.domain ?? undefined) === effectiveDomain ? 1 : 0;
+      return aIsPrimary - bIsPrimary;
+    });
+    allDeletions.push(...bucket);
+  }
+
+  return [...allDeletions, ...normalizedSetWrites];
 }

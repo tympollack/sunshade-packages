@@ -1,6 +1,7 @@
 import {
   createServerClient as createSSRServerClient,
   type CookieMethodsServer,
+  type CookieOptions,
   type CookieOptionsWithName,
 } from '@supabase/ssr';
 import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-js';
@@ -10,8 +11,78 @@ import {
   isSunShadeHostname,
   prepareSetAllCookies,
   type CookieToSet,
+  type NormalizedCookieToSet,
   type SupabaseLogger,
 } from './cookies';
+
+export interface HeadersLike {
+  append: (name: string, value: string) => void;
+  set?: (name: string, value: string) => void;
+}
+
+/**
+ * Serializes a single cookie write or deletion into a RFC 6265 `Set-Cookie` header value.
+ */
+export function serializeSetCookie(
+  name: string,
+  value: string,
+  options: CookieOptions = {}
+): string {
+  const parts = [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`];
+  parts.push(`Path=${options.path || '/'}`);
+
+  if (typeof options.maxAge === 'number') {
+    parts.push(`Max-Age=${Math.floor(options.maxAge)}`);
+  }
+  if (options.expires) {
+    parts.push(`Expires=${new Date(options.expires).toUTCString()}`);
+  }
+  if (options.domain) {
+    parts.push(`Domain=${options.domain}`);
+  }
+  if (options.sameSite !== undefined) {
+    const sameSite =
+      options.sameSite === true
+        ? 'Strict'
+        : options.sameSite === false
+          ? null
+          : options.sameSite === 'strict'
+            ? 'Strict'
+            : options.sameSite === 'none'
+              ? 'None'
+              : 'Lax';
+    if (sameSite) {
+      parts.push(`SameSite=${sameSite}`);
+    }
+  }
+  if (options.secure) {
+    parts.push('Secure');
+  }
+  if (options.httpOnly) {
+    parts.push('HttpOnly');
+  }
+  return parts.join('; ');
+}
+
+/**
+ * Scope-preserving response adapter that appends one `Set-Cookie` header per entry
+ * (never collapsing host-only and domain-scoped deletions sharing the same cookie name
+ * as name-keyed `ResponseCookies.set()` stores do).
+ */
+export function applySetCookiesToHeaders(
+  targetHeaders: HeadersLike,
+  cookiesToSet: readonly NormalizedCookieToSet[],
+  cacheHeaders?: Record<string, string>
+): void {
+  for (const { name, value, options } of cookiesToSet) {
+    targetHeaders.append('Set-Cookie', serializeSetCookie(name, value, options));
+  }
+  if (cacheHeaders && targetHeaders.set) {
+    for (const [key, val] of Object.entries(cacheHeaders)) {
+      targetHeaders.set(key, val);
+    }
+  }
+}
 
 export interface CreateServerClientOptions<SchemaName extends string = 'public'>
   extends SupabaseClientOptions<SchemaName> {

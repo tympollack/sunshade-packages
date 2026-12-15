@@ -212,11 +212,12 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       {}
     );
 
-    // 1 write for .0 + 4 orphaned chunks * 2 scopes = 9 cookie assignments
+    // 4 orphaned chunks * 2 scopes + 1 write for .0 = 9 cookie assignments
     expect(cookieWrites).toHaveLength(9);
-    expect(cookieWrites[0]).toContain('sb-proj1-auth-token.0=fresh-session');
-    expect(cookieWrites[0]).toContain('domain=.sunshade.icu');
-    expect(cookieWrites[0]).toContain('Secure');
+    const activeWrite = cookieWrites.find((c) => c.startsWith('sb-proj1-auth-token.0='));
+    expect(activeWrite).toContain('sb-proj1-auth-token.0=fresh-session');
+    expect(activeWrite).toContain('domain=.sunshade.icu');
+    expect(activeWrite).toContain('Secure');
 
     const chunk1Deletes = cookieWrites.filter((c) => c.startsWith('sb-proj1-auth-token.1='));
     expect(chunk1Deletes).toHaveLength(2);
@@ -301,11 +302,12 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     expect(filtered.totalBytes).toBeLessThan(100);
   });
 
-  it('buildOrphanedChunkDeletions puts primary scope second for Map-based cookie stores', () => {
+  it('buildOrphanedChunkDeletions omits .sunshade.icu on non-SunShade hosts and keeps primary scope last', () => {
     const sunshadeDeletions = buildOrphanedChunkDeletions(['sb-a-auth-token.1'], {
       isSunShadeDomain: true,
       isSecure: true,
     });
+    expect(sunshadeDeletions).toHaveLength(2);
     expect(sunshadeDeletions[0].options.domain).toBeUndefined();
     expect(sunshadeDeletions[1].options.domain).toBe(SSO_DOMAIN);
 
@@ -313,7 +315,17 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       isSunShadeDomain: false,
       isSecure: false,
     });
-    expect(localDeletions[0].options.domain).toBe(SSO_DOMAIN);
-    expect(localDeletions[1].options.domain).toBeUndefined();
+    expect(localDeletions).toHaveLength(1);
+    expect(localDeletions[0].options.domain).toBeUndefined();
+
+    // Even if SDK supplies only .sunshade.icu deletion, host-only complement is ordered before it
+    const orderedSunshade = prepareSetAllCookies(
+      [{ name: 'sb-a-auth-token.1', value: '', options: { maxAge: 0, domain: SSO_DOMAIN } }],
+      [],
+      { isServer: true, isSunShadeDomain: true, isSecure: true }
+    );
+    expect(orderedSunshade).toHaveLength(2);
+    expect(orderedSunshade[0].options.domain).toBeUndefined();
+    expect(orderedSunshade[1].options.domain).toBe(SSO_DOMAIN);
   });
 });

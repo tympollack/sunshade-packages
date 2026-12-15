@@ -2,7 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createBrowserClient } from './browser';
 
 export { createBrowserClient, parseDocumentCookies, type CreateBrowserClientOptions } from './browser';
-export { createServerClient, type CreateServerClientOptions } from './server';
+export {
+  createServerClient,
+  serializeSetCookie,
+  applySetCookiesToHeaders,
+  type CreateServerClientOptions,
+  type HeadersLike,
+} from './server';
 export {
   SSO_DOMAIN,
   AUTH_TOKEN_CHUNK_REGEX,
