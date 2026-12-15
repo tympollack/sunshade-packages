@@ -212,4 +212,82 @@ describe('Real @supabase/ssr integration across requests', () => {
     expect(names).toContain('sb-custom-auth-token.1');
     expect(names).not.toContain('sb-custom-auth-token');
   });
+
+  it('clears session cookies on preview hosts and custom domains in a name-keyed ResponseCookies store', async () => {
+    function createNameKeyedResponseStore(initial: StoredCookie[]) {
+      const jar: StoredCookie[] = [...initial];
+      const finalResponseHeaders = new Map<string, { value: string; options: CookieOptions }>();
+      return {
+        jar,
+        finalResponseHeaders,
+        getAll: () => jar.map(({ name, value }) => ({ name, value })),
+        setAll: (cookiesToSet: Array<{ name: string; value: string; options: CookieOptions }>) => {
+          // Emulate Next.js ResponseCookies: Map keyed by cookie name keeps only the LAST write
+          for (const c of cookiesToSet) {
+            finalResponseHeaders.set(c.name, { value: c.value, options: c.options });
+          }
+          for (const [name, { value, options }] of finalResponseHeaders.entries()) {
+            const isDelete = options.maxAge === 0 || value === '';
+            const idx = jar.findIndex((item) => item.name === name && item.domain === options.domain);
+            if (isDelete && idx !== -1) {
+              jar.splice(idx, 1);
+            }
+          }
+        },
+      };
+    }
+
+    const jwt = makeFakeJwt({ sub: 'user-3', exp: Math.floor(Date.now() / 1000) + 3600 });
+    const sessionValue = `base64-${Buffer.from(
+      JSON.stringify({
+        access_token: jwt,
+        refresh_token: 'refresh-3',
+        user: { id: 'user-3', aud: 'authenticated' },
+      })
+    ).toString('base64url')}`;
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+
+    // 1) Preview host (e.g. cozy-sunshade.vercel.app): host-only cookie must NOT get overwritten by .sunshade.icu
+    const previewStore = createNameKeyedResponseStore([
+      { name: 'sb-proj-auth-token', value: sessionValue, domain: undefined },
+    ]);
+    const previewServer = createServerClient('https://proj.supabase.co', 'anon-key', {
+      host: 'cozy-sunshade.vercel.app',
+      isSecure: true,
+      global: { fetch: fetchMock as unknown as typeof fetch },
+      cookies: {
+        getAll: previewStore.getAll,
+        setAll: previewStore.setAll,
+      },
+    });
+    await previewServer.auth.signOut({ scope: 'local' });
+
+    const previewFinal = previewStore.finalResponseHeaders.get('sb-proj-auth-token');
+    expect(previewFinal?.options.maxAge).toBe(0);
+    expect(previewFinal?.options.domain).toBeUndefined();
+    expect(previewStore.jar).toHaveLength(0);
+
+    // 2) Custom domain outside SunShade (e.g. votary.app): final emitted deletion keeps domain: 'votary.app'
+    const customStore = createNameKeyedResponseStore([
+      { name: 'sb-proj-auth-token', value: sessionValue, domain: 'votary.app' },
+      { name: 'sb-proj-auth-token', value: sessionValue, domain: undefined },
+    ]);
+    const customServer = createServerClient('https://proj.supabase.co', 'anon-key', {
+      host: 'votary.app',
+      isSecure: true,
+      cookieOptions: { domain: 'votary.app' },
+      global: { fetch: fetchMock as unknown as typeof fetch },
+      cookies: {
+        getAll: customStore.getAll,
+        setAll: customStore.setAll,
+      },
+    });
+    await customServer.auth.signOut({ scope: 'local' });
+
+    const customFinal = customStore.finalResponseHeaders.get('sb-proj-auth-token');
+    expect(customFinal?.options.maxAge).toBe(0);
+    expect(customFinal?.options.domain).toBe('votary.app');
+    expect(customStore.jar.filter((c) => c.domain === 'votary.app')).toHaveLength(0);
+  });
 });
