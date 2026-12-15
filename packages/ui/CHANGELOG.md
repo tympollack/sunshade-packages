@@ -1,5 +1,13 @@
 # @digitalcanopy/ui
 
+## 0.4.2
+
+### Patch Changes
+
+- 40f3b00: Make Skeleton shimmer colors and SiteFooter visual treatment dynamically themeable through presets, partial theme overrides, and CSS variable references while preserving backward-compatible defaults.
+- Updated dependencies [9c34047]
+  - @digitalcanopy/supabase@0.2.0
+
 ## 0.4.1
 
 ### Patch Changes
