@@ -34,6 +34,7 @@ on:
           - '@digitalcanopy/dramacast'
           - '@digitalcanopy/reels-engine'
           - '@digitalcanopy/health'
+          - '@digitalcanopy/security'
       publish:
         description: 'Publish release to npm registry immediately'
         required: true
