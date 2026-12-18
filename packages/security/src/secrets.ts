@@ -67,9 +67,10 @@ const SECRET_PATTERNS: SecretPattern[] = [
 
 const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g;
 const PRIVATE_KEY_SCAN_WINDOW_BYTES = 1024;
-const PEM_BASE64_LINE_PATTERN = /^[A-Za-z0-9+/]{32,}={0,2}$/;
+const PEM_BASE64_LINE_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const PEM_MINIMUM_ENCODED_CHARACTERS = 32;
 const PEM_PROC_TYPE_PATTERN = /^Proc-Type:\s*4,ENCRYPTED\s*$/;
-const PEM_DEK_INFO_PATTERN = /^DEK-Info:\s*[A-Z0-9-]+\s*,\s*[0-9A-Fa-f]+\s*$/;
+const PEM_DEK_INFO_PATTERN = /^DEK-Info:\s*[A-Za-z0-9-]+\s*,\s*[0-9A-Fa-f]+\s*$/;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 
 function decodeBase64Url(segment: string): string | null {
@@ -94,31 +95,90 @@ function decodeBase64Url(segment: string): string | null {
   return null;
 }
 
-function readEscapedPemNewline(text: string, index: number): { length: number; character: string } | null {
+function readEscapedPemSequence(text: string, index: number): { length: number; character: string } | null {
   if (text[index] !== '\\') return null;
 
   let escapeEnd = index;
   while (text[escapeEnd] === '\\') escapeEnd++;
-  const character = text[escapeEnd];
-  if (character !== 'n' && character !== 'r') return null;
-  return { length: escapeEnd - index + 1, character };
+  if (escapeEnd >= text.length) return null;
+  return { length: escapeEnd - index + 1, character: text[escapeEnd] };
 }
 
-function normalizePemNewlines(text: string): string {
+function readEscapedPemNewline(text: string, index: number): { length: number; character: string } | null {
+  const sequence = readEscapedPemSequence(text, index);
+  if (sequence?.character !== 'n' && sequence?.character !== 'r') return null;
+  return sequence;
+}
+
+function readEscapedPemCodePoint(
+  text: string,
+  index: number,
+  sequence: { length: number; character: string }
+): { length: number; codePoint: number } | null {
+  const digitCount = sequence.character === 'u' ? 4 : sequence.character === 'x' ? 2 : 0;
+  if (digitCount === 0) return null;
+
+  const digitsStart = index + sequence.length;
+  const digits = text.slice(digitsStart, digitsStart + digitCount);
+  if (digits.length !== digitCount || !/^[0-9A-Fa-f]+$/.test(digits)) return null;
+  return { length: sequence.length + digitCount, codePoint: Number.parseInt(digits, 16) };
+}
+
+function readEscapedPemLineFeed(text: string, index: number): { length: number; character: string } | null {
+  const newline = readEscapedPemNewline(text, index);
+  if (newline?.character === 'n') return newline;
+
+  const sequence = readEscapedPemSequence(text, index);
+  const codePoint = sequence ? readEscapedPemCodePoint(text, index, sequence) : null;
+  return codePoint?.codePoint === 10 ? { length: codePoint.length, character: 'n' } : null;
+}
+
+function normalizeSerializedPemText(text: string): string {
   let normalized = '';
   let index = 0;
 
   while (index < text.length) {
-    const escaped = readEscapedPemNewline(text, index);
-    if (!escaped) {
+    const sequence = readEscapedPemSequence(text, index);
+    const codePoint = sequence ? readEscapedPemCodePoint(text, index, sequence) : null;
+    if (sequence?.character === '/') {
+      normalized += '/';
+      index += sequence.length;
+      continue;
+    }
+    if (codePoint?.codePoint === 47) {
+      normalized += '/';
+      index += codePoint.length;
+      continue;
+    }
+    if (sequence?.character === 't') {
+      normalized += '\t';
+      index += sequence.length;
+      continue;
+    }
+    if (codePoint?.codePoint === 9) {
+      normalized += '\t';
+      index += codePoint.length;
+      continue;
+    }
+
+    let escapedNewline: { length: number; character: string } | null = sequence
+      ? readEscapedPemNewline(text, index)
+      : null;
+    if (!escapedNewline && (codePoint?.codePoint === 10 || codePoint?.codePoint === 13)) {
+      escapedNewline = {
+        length: codePoint.length,
+        character: codePoint.codePoint === 10 ? 'n' : 'r',
+      };
+    }
+    if (!escapedNewline) {
       normalized += text[index];
       index++;
       continue;
     }
 
-    let nextIndex = index + escaped.length;
-    if (escaped.character === 'r') {
-      const pairedLineFeed = readEscapedPemNewline(text, nextIndex);
+    let nextIndex = index + escapedNewline.length;
+    if (escapedNewline.character === 'r') {
+      const pairedLineFeed = readEscapedPemLineFeed(text, nextIndex);
       if (pairedLineFeed?.character === 'n') {
         nextIndex += pairedLineFeed.length;
       }
@@ -131,16 +191,31 @@ function normalizePemNewlines(text: string): string {
   return normalized.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
-function hasEncodedPrivateKeyBody(followingText: string): boolean {
-  const normalized = normalizePemNewlines(followingText);
-  if (!normalized.startsWith('\n')) return false;
+function hasPemBase64Body(lines: readonly string[], startLineIndex: number): boolean {
+  let encodedCharacters = 0;
 
-  const lines = normalized.slice(1).split('\n');
+  for (let lineIndex = startLineIndex; lineIndex < lines.length; lineIndex++) {
+    const compactLine = lines[lineIndex].trim().replace(/[ \t]/g, '');
+    if (!compactLine || !PEM_BASE64_LINE_PATTERN.test(compactLine)) break;
+
+    encodedCharacters += compactLine.length;
+    if (encodedCharacters >= PEM_MINIMUM_ENCODED_CHARACTERS) return true;
+    if (compactLine.endsWith('=')) break;
+  }
+
+  return false;
+}
+
+function hasEncodedPrivateKeyBody(followingText: string): boolean {
+  const normalized = normalizeSerializedPemText(followingText);
+  if (!/^[ \t]*\n/.test(normalized)) return false;
+
+  const lines = normalized.slice(normalized.indexOf('\n') + 1).split('\n');
   let lineIndex = 0;
   while (lineIndex < lines.length && lines[lineIndex].trim() === '') lineIndex++;
 
   const firstLine = (lines[lineIndex] || '').trim();
-  if (PEM_BASE64_LINE_PATTERN.test(firstLine)) return true;
+  if (hasPemBase64Body(lines, lineIndex)) return true;
   if (!PEM_PROC_TYPE_PATTERN.test(firstLine)) return false;
 
   lineIndex++;
@@ -159,7 +234,7 @@ function hasEncodedPrivateKeyBody(followingText: string): boolean {
 
   if (!hasDekInfo || !reachedBlankSeparator) return false;
   while (lineIndex < lines.length && lines[lineIndex].trim() === '') lineIndex++;
-  return PEM_BASE64_LINE_PATTERN.test((lines[lineIndex] || '').trim());
+  return hasPemBase64Body(lines, lineIndex);
 }
 
 function scanPrivateKeyBlocks(text: string, source?: string): SecretScanFinding[] {
