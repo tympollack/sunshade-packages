@@ -10,7 +10,7 @@
 | [`@digitalcanopy/supabase`](./packages/supabase) | `0.1.0` | Shared cross-domain Supabase authentication and client helpers. |
 | [`@digitalcanopy/assets`](./packages/assets) | `0.1.0` | Decoupled asset CDN resolvers and lightweight JSON sprite manifests (Cloudflare R2, Kenney). |
 | [`@digitalcanopy/health`](./packages/health) | `0.2.0` | Canonical `/api/health` telemetry handler, build metadata resolver, `@digitalcanopy/*` dependency extractor, and static JSON CLI emitter. |
-| [`@digitalcanopy/security`](./packages/security) | `0.1.0` | Shared security headers, CSP builders, public environment exposure audits, high-confidence secret scanning, and audit CLI. |
+| [`@digitalcanopy/security`](./packages/security) | `0.2.0` | Shared security headers, CSP builders, public environment exposure audits, high-confidence secret scanning, and audit CLI. |
 
 ## Monorepo Architecture
 
