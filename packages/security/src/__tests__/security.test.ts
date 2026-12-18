@@ -1,3 +1,4 @@
+import { createECDH, createPrivateKey } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -211,6 +212,50 @@ describe('@digitalcanopy/security public env audit', () => {
 
 describe('@digitalcanopy/security secret scanning', () => {
   const fixtureSecret = (prefix: string, filler: string) => `${prefix}${filler}`;
+  const privateKeyFindings = (text: string) => scanTextForExposedSecrets(text)
+    .filter((finding) => finding.kind === 'private-key-block');
+  const escapedSlash = `${String.fromCharCode(92)}/`;
+
+  const createPkcs8PemWithSlash = () => {
+    const seed = Buffer.from(Array.from({ length: 32 }, (_, index) => 255 - index));
+    const pkcs8Prefix = Buffer.from('302e020100300506032b657004220420', 'hex');
+    const privateKey = createPrivateKey({
+      key: Buffer.concat([pkcs8Prefix, seed]),
+      format: 'der',
+      type: 'pkcs8',
+    });
+    return privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+  };
+
+  const createEncryptedTraditionalPemWithSlash = () => {
+    const scalar = Buffer.from(Array.from({ length: 32 }, (_, index) => index + 1));
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(scalar);
+    const publicKey = ecdh.getPublicKey(undefined, 'uncompressed');
+    const privateKey = createPrivateKey({
+      key: {
+        kty: 'EC',
+        crv: 'P-256',
+        x: publicKey.subarray(1, 33).toString('base64url'),
+        y: publicKey.subarray(33).toString('base64url'),
+        d: scalar.toString('base64url'),
+      },
+      format: 'jwk',
+    });
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const pem = privateKey.export({
+        type: 'sec1',
+        format: 'pem',
+        cipher: 'aes-256-cbc',
+        passphrase: 'test-passphrase',
+      }) as string;
+      const firstEncodedLine = pem.split('\n')[4] || '';
+      const slashIndex = firstEncodedLine.indexOf('/');
+      if (slashIndex >= 0 && slashIndex < 32) return pem;
+    }
+    throw new Error('Unable to export an encrypted traditional test key with an early slash');
+  };
 
   it('detects high-confidence key material without exposing values', () => {
     const openAiKey = fixtureSecret('sk-proj-', 'abcdefghijklmnopqrstuvwxyz');
@@ -239,18 +284,90 @@ describe('@digitalcanopy/security secret scanning', () => {
     const begin = '-----BEGIN PRIVATE KEY-----';
     const end = '-----END PRIVATE KEY-----';
     const encodedBody = 'A'.repeat(64);
-    const privateKeyFindings = (text: string) => scanTextForExposedSecrets(text)
-      .filter((finding) => finding.kind === 'private-key-block');
 
     const realPem = `${begin}\n${encodedBody}\n${end}`;
     const jsEscaped = `const key = "${begin}\\n${encodedBody}\\n${end}";`;
     const jsonEscaped = `{"key":"${begin}\\n${encodedBody}\\n${end}"}`;
+    const sourceMap = JSON.stringify({
+      version: 3,
+      sources: ['bundle.ts'],
+      sourcesContent: [jsEscaped],
+    });
     const bareLiteral = `const pemHeader = "${begin}";`;
 
+    expect(sourceMap).toContain('\\\\n');
     expect(privateKeyFindings(realPem)).toHaveLength(1);
     expect(privateKeyFindings(jsEscaped)).toHaveLength(1);
     expect(privateKeyFindings(jsonEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(sourceMap)).toHaveLength(1);
     expect(privateKeyFindings(bareLiteral)).toEqual([]);
+  });
+
+  it('detects traditional encrypted private keys in raw and escaped forms', () => {
+    const encryptedPem = createEncryptedTraditionalPemWithSlash();
+    const jsEscaped = `const key = ${JSON.stringify(encryptedPem)};`;
+    const crlfEscaped = `const key = "${encryptedPem.replace(/\r?\n/g, '\\r\\n')}";`;
+    const jsonEscaped = JSON.stringify({ key: encryptedPem });
+    const slashEscapedJson = jsonEscaped.split('/').join(escapedSlash);
+    const lowercaseCipherPem = encryptedPem.replace('AES-256-CBC', 'aes-256-cbc');
+    const sourceMap = JSON.stringify({
+      version: 3,
+      sources: ['bundle.ts'],
+      sourcesContent: [jsEscaped],
+    });
+
+    expect(encryptedPem).toContain('Proc-Type: 4,ENCRYPTED');
+    expect(encryptedPem).toContain('DEK-Info: AES-256-CBC,');
+    const encryptedSlashIndex = (encryptedPem.split('\n')[4] || '').indexOf('/');
+    expect(encryptedSlashIndex).toBeGreaterThanOrEqual(0);
+    expect(encryptedSlashIndex).toBeLessThan(32);
+    expect(JSON.parse(slashEscapedJson).key).toBe(encryptedPem);
+    expect(() => createPrivateKey({ key: lowercaseCipherPem, passphrase: 'test-passphrase' })).not.toThrow();
+    expect(privateKeyFindings(encryptedPem)).toHaveLength(1);
+    expect(privateKeyFindings(lowercaseCipherPem)).toHaveLength(1);
+    expect(privateKeyFindings(jsEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(crlfEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(jsonEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(slashEscapedJson)).toHaveLength(1);
+    expect(privateKeyFindings(sourceMap)).toHaveLength(1);
+  });
+
+  it('detects valid PEM keys with escaped slashes and internal horizontal whitespace', () => {
+    const pem = createPkcs8PemWithSlash();
+    const jsonEscaped = JSON.stringify({ key: pem });
+    const slashEscapedJson = jsonEscaped.split('/').join(escapedSlash);
+    const lines = pem.split('\n');
+    lines[1] = `${lines[1].slice(0, 40)}\t${lines[1].slice(40)}`;
+    const whitespacePem = lines.join('\n');
+    const tabEscapedJson = JSON.stringify({ key: whitespacePem });
+    const endIndex = lines.findIndex((line) => line.startsWith('-----END'));
+    const encodedBody = lines.slice(1, endIndex).join('');
+    const narrowlyWrappedPem = [
+      lines[0],
+      ...(encodedBody.match(/.{1,16}/g) || []),
+      lines[endIndex],
+      '',
+    ].join('\n');
+    const headerWhitespacePem = pem.replace('-----BEGIN PRIVATE KEY-----', '-----BEGIN PRIVATE KEY----- \t');
+    const unicodeNewline = `${String.fromCharCode(92)}u000a`;
+    const unicodeSlash = `${String.fromCharCode(92)}u002f`;
+    const unicodeEscaped = `{"key":"${pem.replace(/\n/g, unicodeNewline).split('/').join(unicodeSlash)}"}`;
+
+    const plainSlashIndex = (pem.split('\n')[1] || '').indexOf('/');
+    expect(plainSlashIndex).toBeGreaterThanOrEqual(0);
+    expect(plainSlashIndex).toBeLessThan(32);
+    expect(JSON.parse(unicodeEscaped).key).toBe(pem);
+    expect(JSON.parse(slashEscapedJson).key).toBe(pem);
+    expect(() => createPrivateKey(whitespacePem)).not.toThrow();
+    expect(() => createPrivateKey(narrowlyWrappedPem)).not.toThrow();
+    expect(() => createPrivateKey(headerWhitespacePem)).not.toThrow();
+    expect(privateKeyFindings(jsonEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(slashEscapedJson)).toHaveLength(1);
+    expect(privateKeyFindings(unicodeEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(tabEscapedJson)).toHaveLength(1);
+    expect(privateKeyFindings(whitespacePem)).toHaveLength(1);
+    expect(privateKeyFindings(narrowlyWrappedPem)).toHaveLength(1);
+    expect(privateKeyFindings(headerWhitespacePem)).toHaveLength(1);
   });
 
   it('detects Supabase service_role JWTs but ignores anon JWTs', () => {
