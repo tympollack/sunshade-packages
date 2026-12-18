@@ -82,7 +82,7 @@ Usage:
 
 Commands:
   env                 Audit public environment variable names for secret-like credentials.
-  scan                Scan client bundle or static output files for high-confidence secret material.
+  scan                Scan client bundle or static output files for high-confidence secret material. Fails when no files are scanned.
 
 Options:
   --json              Emit machine-readable JSON.
@@ -133,13 +133,14 @@ export async function main(
     maxFileBytes: options.maxFileBytes,
   });
 
-  const scanIncomplete = result.oversizedFiles.length > 0 || result.errors.length > 0;
+  const scanIncomplete = result.coverageIssues.length > 0 || result.oversizedFiles.length > 0 || result.errors.length > 0;
   const payload = {
     ok: result.findings.length === 0 && !scanIncomplete,
     filesScanned: result.filesScanned,
     filesSkipped: result.filesSkipped,
     findings: result.findings,
     oversizedFiles: result.oversizedFiles,
+    coverageIssues: result.coverageIssues,
     errors: result.errors,
   };
 
@@ -157,6 +158,9 @@ export async function main(
       for (const finding of result.findings) {
         console.error(`  ${finding.severity.toUpperCase()} ${finding.kind} at ${finding.source || '<input>'}:${finding.index}`);
       }
+    }
+    for (const issue of result.coverageIssues) {
+      console.error(`  COVERAGE ${issue.message}`);
     }
     for (const file of result.oversizedFiles) {
       console.error(`  SKIPPED ${file.path}: ${file.sizeBytes} bytes exceeds --max-file-bytes ${file.maxFileBytes}`);

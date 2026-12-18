@@ -143,7 +143,9 @@ const result = scanPathsForExposedSecrets(['.next/static', 'out'], {
 
 The scanner uses high-confidence detectors for private keys, AWS access key IDs, OpenAI keys, GitHub tokens, Stripe live secret keys, Slack tokens, Resend keys, Supabase `service_role` JWTs, and Supabase `sb_secret_` keys. It is not a substitute for GitHub Secret Scanning or provider-side secret scanning.
 
-Eligible files larger than `maxFileBytes` are reported in `oversizedFiles` as incomplete scan coverage. Increase the limit only when the artifact is expected to exceed the default and the scan runtime remains acceptable.
+Eligible files larger than `maxFileBytes` are reported in `oversizedFiles` as incomplete scan coverage. Increase the limit only when the artifact is expected to exceed the default and the scan runtime remains acceptable. If no files are scanned, the result includes a `zero-files-scanned` coverage issue so CI does not pass without inspecting artifacts.
+
+Relative input paths are resolved against the supplied `cwd`, making workspace-local artifact paths deterministic when the scanner is invoked from a monorepo root or package directory.
 
 ## CLI
 
@@ -157,7 +159,7 @@ Commands:
 - `env` audits public environment variable names.
 - `scan` recursively scans `.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.json`, and `.map` files while skipping `node_modules`, `.git`, coverage, Turbo cache, and Next.js cache directories.
 
-The CLI exits non-zero when findings, scan errors, or oversized eligible artifacts exist. Output contains variable names, finding kinds, file paths, and string indexes only; it never prints secret values.
+The CLI exits non-zero when findings, scan errors, oversized eligible artifacts, or zero-file scan coverage exist. Output contains variable names, finding kinds, file paths, and string indexes only; it never prints secret values.
 
 ## Rollout guidance
 
