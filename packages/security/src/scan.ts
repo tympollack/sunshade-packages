@@ -16,17 +16,24 @@ export interface OversizedFileSkip {
   maxFileBytes: number;
 }
 
+export interface ScanCoverageIssue {
+  kind: 'zero-files-scanned';
+  message: string;
+}
+
 export interface ScanPathsResult {
   filesScanned: number;
   filesSkipped: number;
   findings: SecretScanFinding[];
   oversizedFiles: OversizedFileSkip[];
+  coverageIssues: ScanCoverageIssue[];
   errors: Array<{ path: string; message: string }>;
 }
 
 const DEFAULT_EXTENSIONS = ['.js', '.mjs', '.cjs', '.html', '.htm', '.json', '.map'] as const;
 const DEFAULT_MAX_FILE_BYTES = 15 * 1024 * 1024;
 const SKIPPED_DIRECTORIES = new Set(['.git', '.turbo', 'coverage']);
+const ZERO_FILES_SCANNED_MESSAGE = 'No files were scanned; verify artifact paths, extensions, size limits, and read permissions.';
 
 function normalizePath(filePath: string): string {
   return filePath.replace(/\\/g, '/');
@@ -115,8 +122,9 @@ export function collectFilesForSecretScan(
     files.add(realPath);
   };
 
+  const scanBasePath = options.cwd ?? process.cwd();
   for (const inputPath of inputPaths) {
-    visit(path.resolve(inputPath));
+    visit(path.resolve(scanBasePath, inputPath));
   }
 
   return { files: Array.from(files).sort(), skipped, oversizedFiles, errors };
@@ -149,6 +157,10 @@ export function scanPathsForExposedSecrets(
     }
   }
 
+  const coverageIssues: ScanCoverageIssue[] = filesScanned === 0
+    ? [{ kind: 'zero-files-scanned', message: ZERO_FILES_SCANNED_MESSAGE }]
+    : [];
+
   return {
     filesScanned,
     filesSkipped,
@@ -157,6 +169,7 @@ export function scanPathsForExposedSecrets(
       ...file,
       path: displayPath(file.path, options.cwd),
     })),
+    coverageIssues,
     errors,
   };
 }

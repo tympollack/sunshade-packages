@@ -22,12 +22,6 @@ interface SecretPattern {
 
 const SECRET_PATTERNS: SecretPattern[] = [
   {
-    kind: 'private-key-block',
-    severity: 'critical',
-    pattern: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g,
-    description: 'Private key material is present in scanned text.',
-  },
-  {
     kind: 'aws-access-key-id',
     severity: 'critical',
     pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
@@ -71,6 +65,9 @@ const SECRET_PATTERNS: SecretPattern[] = [
   },
 ];
 
+const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g;
+const PRIVATE_KEY_BODY_AFTER_HEADER_PATTERN = /^(?:\r\n|\n|\r|\\n|\\r)+[ \t]*[A-Za-z0-9+/=]{32,}/;
+const PRIVATE_KEY_SCAN_WINDOW_BYTES = 1024;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 
 function decodeBase64Url(segment: string): string | null {
@@ -93,6 +90,28 @@ function decodeBase64Url(segment: string): string | null {
     return null;
   }
   return null;
+}
+
+function scanPrivateKeyBlocks(text: string, source?: string): SecretScanFinding[] {
+  const findings: SecretScanFinding[] = [];
+  PRIVATE_KEY_HEADER_PATTERN.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = PRIVATE_KEY_HEADER_PATTERN.exec(text)) !== null) {
+    const bodyStart = match.index + match[0].length;
+    const followingText = text.slice(bodyStart, bodyStart + PRIVATE_KEY_SCAN_WINDOW_BYTES);
+    if (!PRIVATE_KEY_BODY_AFTER_HEADER_PATTERN.test(followingText)) continue;
+
+    findings.push({
+      kind: 'private-key-block',
+      severity: 'critical',
+      index: match.index,
+      ...(source ? { source } : {}),
+      description: 'Private key material is present in scanned text.',
+    });
+  }
+
+  return findings;
 }
 
 function scanSupabaseServiceRoleJwts(text: string, source?: string): SecretScanFinding[] {
@@ -146,6 +165,7 @@ export function scanTextForExposedSecrets(
     }
   }
 
+  findings.push(...scanPrivateKeyBlocks(text, options.source).slice(0, maxPerKind));
   findings.push(...scanSupabaseServiceRoleJwts(text, options.source).slice(0, maxPerKind));
   return findings.sort((a, b) => a.index - b.index || a.kind.localeCompare(b.kind));
 }

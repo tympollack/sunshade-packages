@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyCspNonce,
   buildContentSecurityPolicy,
@@ -13,6 +13,7 @@ import { createNextSecurityHeaders } from '../next';
 import { auditPublicEnv } from '../env';
 import { scanTextForExposedSecrets } from '../secrets';
 import { scanPathsForExposedSecrets } from '../scan';
+import { main as runSecurityCli } from '../cli';
 
 describe('@digitalcanopy/security CSP builders', () => {
   it('builds deterministic CSP strings with quoted keywords', () => {
@@ -234,6 +235,24 @@ describe('@digitalcanopy/security secret scanning', () => {
     expect(JSON.stringify(findings)).not.toContain(awsKey);
   });
 
+  it('requires encoded key material after private-key delimiters', () => {
+    const begin = '-----BEGIN PRIVATE KEY-----';
+    const end = '-----END PRIVATE KEY-----';
+    const encodedBody = 'A'.repeat(64);
+    const privateKeyFindings = (text: string) => scanTextForExposedSecrets(text)
+      .filter((finding) => finding.kind === 'private-key-block');
+
+    const realPem = `${begin}\n${encodedBody}\n${end}`;
+    const jsEscaped = `const key = "${begin}\\n${encodedBody}\\n${end}";`;
+    const jsonEscaped = `{"key":"${begin}\\n${encodedBody}\\n${end}"}`;
+    const bareLiteral = `const pemHeader = "${begin}";`;
+
+    expect(privateKeyFindings(realPem)).toHaveLength(1);
+    expect(privateKeyFindings(jsEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(jsonEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(bareLiteral)).toEqual([]);
+  });
+
   it('detects Supabase service_role JWTs but ignores anon JWTs', () => {
     const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const makeJwt = (payload: object) => `eyJhbGciOiJIUzI1NiJ9.${encode(payload)}.abcdefgh`;
@@ -259,6 +278,23 @@ describe('@digitalcanopy/security secret scanning', () => {
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0]).toMatchObject({ kind: 'openai-api-key', source: 'static/bundle.js' });
       expect(result.oversizedFiles).toEqual([]);
+      expect(result.coverageIssues).toEqual([]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves relative scan paths against the provided working directory', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canopy-security-scan-cwd-'));
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'static'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'static', 'bundle.js'), 'console.log("clean");\n');
+
+      const result = scanPathsForExposedSecrets(['static'], { cwd: tmpDir });
+
+      expect(result.errors).toEqual([]);
+      expect(result.filesScanned).toBe(1);
+      expect(result.coverageIssues).toEqual([]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -284,7 +320,34 @@ describe('@digitalcanopy/security secret scanning', () => {
           maxFileBytes: 16,
         },
       ]);
+      expect(result.coverageIssues).toEqual([
+        expect.objectContaining({ kind: 'zero-files-scanned' }),
+      ]);
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('CLI fails scans that inspect zero eligible artifacts', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canopy-security-scan-empty-'));
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'logo.png'), 'not-a-javascript-bundle');
+
+      const exitCode = await runSecurityCli(['scan', tmpDir, '--json']);
+
+      expect(exitCode).toBe(1);
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      const payload = JSON.parse(String(logSpy.mock.calls[0][0]));
+      expect(payload).toMatchObject({
+        ok: false,
+        filesScanned: 0,
+      });
+      expect(payload.coverageIssues).toEqual([
+        expect.objectContaining({ kind: 'zero-files-scanned' }),
+      ]);
+    } finally {
+      logSpy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
