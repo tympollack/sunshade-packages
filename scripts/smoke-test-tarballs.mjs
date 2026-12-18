@@ -32,9 +32,13 @@ function packAndExtract(pkgRelDir, scopeName, pkgShortName) {
 
   const installDir = path.join(tmpDir, 'node_modules', scopeName, pkgShortName);
   fs.mkdirSync(installDir, { recursive: true });
-  execFileSync('tar', ['-xzf', tarballPath, '-C', installDir, '--strip-components=1'], {
+  const localTarballPath = path.join(installDir, tarballName);
+  fs.copyFileSync(tarballPath, localTarballPath);
+  execFileSync('tar', ['-xzf', tarballName, '--strip-components=1'], {
+    cwd: installDir,
     stdio: 'pipe',
   });
+  fs.unlinkSync(localTarballPath);
 
   for (const [subpath, targets] of Object.entries(pkgJson.exports)) {
     for (const [condition, relPath] of Object.entries(targets)) {
@@ -62,6 +66,7 @@ try {
   packAndExtract('packages/links', '@digitalcanopy', 'links');
   packAndExtract('packages/cadence', '@digitalcanopy', 'cadence');
   packAndExtract('packages/health', '@digitalcanopy', 'health');
+  packAndExtract('packages/security', '@digitalcanopy', 'security');
 
   const consumerCjs = path.join(tmpDir, 'consumer.cjs');
   fs.writeFileSync(consumerCjs, '');
@@ -150,6 +155,11 @@ try {
     import * as cadenceAdapters from '@digitalcanopy/cadence/adapters';
     import * as healthRoot from '@digitalcanopy/health';
     import * as healthCli from '@digitalcanopy/health/cli';
+    import * as securityRoot from '@digitalcanopy/security';
+    import * as securityNext from '@digitalcanopy/security/next';
+    import * as securityEnv from '@digitalcanopy/security/env';
+    import * as securitySecrets from '@digitalcanopy/security/secrets';
+    import * as securityScan from '@digitalcanopy/security/scan';
 
     const defaultClientKey = Symbol.for('@digitalcanopy/links/defaultClient');
     delete globalThis[defaultClientKey];
@@ -191,6 +201,13 @@ try {
     assert.equal(typeof healthRoot.resolveBuildMetadata, 'function');
     assert.equal(typeof healthRoot.pingSupabase, 'function');
     assert.equal(typeof healthCli.main, 'function');
+
+    assert.equal(typeof securityRoot.buildSecurityHeaders, 'function');
+    assert.equal(typeof securityRoot.createSunshadeCspDirectives, 'function');
+    assert.equal(typeof securityNext.createNextSecurityHeaders, 'function');
+    assert.equal(typeof securityEnv.auditPublicEnv, 'function');
+    assert.equal(typeof securitySecrets.scanTextForExposedSecrets, 'function');
+    assert.equal(typeof securityScan.scanPathsForExposedSecrets, 'function');
   `;
   const consumerMjs = path.join(tmpDir, 'consumer.mjs');
   fs.writeFileSync(consumerMjs, esmScript);
@@ -221,7 +238,26 @@ try {
   assert.equal(emittedHealth.appId, 'smoke-app');
   assert.equal(emittedHealth.build.shortSha, '1234567');
 
-  console.log('✓ @digitalcanopy/links, @digitalcanopy/cadence & @digitalcanopy/health tarball smoke test passed (plain Node CJS + ESM + CLI)');
+  const securityRoot = requireFromTmp('@digitalcanopy/security');
+  const securityNext = requireFromTmp('@digitalcanopy/security/next');
+  assert.equal(typeof securityRoot.buildSecurityHeaders, 'function');
+  assert.equal(typeof securityRoot.createSunshadeCspDirectives, 'function');
+  assert.equal(typeof securityNext.createNextSecurityHeaders, 'function');
+
+  const securityScanFixture = path.join(tmpDir, 'security-scan-fixture');
+  fs.mkdirSync(securityScanFixture, { recursive: true });
+  fs.writeFileSync(path.join(securityScanFixture, 'clean.js'), 'console.log("clean");\n');
+  const securityCliBin = path.join(tmpDir, 'node_modules', '@digitalcanopy', 'security', 'dist', 'cli.js');
+  const securityScanOutput = execFileSync(
+    process.execPath,
+    [securityCliBin, 'scan', securityScanFixture, '--json'],
+    { encoding: 'utf8' }
+  );
+  const securityScanPayload = JSON.parse(securityScanOutput);
+  assert.equal(securityScanPayload.ok, true);
+  assert.equal(securityScanPayload.findings.length, 0);
+
+  console.log('✓ @digitalcanopy/links, @digitalcanopy/cadence, @digitalcanopy/health & @digitalcanopy/security tarball smoke test passed (plain Node CJS + ESM + CLI)');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
