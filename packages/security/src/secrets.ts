@@ -66,8 +66,10 @@ const SECRET_PATTERNS: SecretPattern[] = [
 ];
 
 const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/g;
-const PRIVATE_KEY_BODY_AFTER_HEADER_PATTERN = /^(?:\r\n|\n|\r|\\n|\\r)+[ \t]*[A-Za-z0-9+/=]{32,}/;
 const PRIVATE_KEY_SCAN_WINDOW_BYTES = 1024;
+const PEM_BASE64_LINE_PATTERN = /^[A-Za-z0-9+/]{32,}={0,2}$/;
+const PEM_PROC_TYPE_PATTERN = /^Proc-Type:\s*4,ENCRYPTED\s*$/;
+const PEM_DEK_INFO_PATTERN = /^DEK-Info:\s*[A-Z0-9-]+\s*,\s*[0-9A-Fa-f]+\s*$/;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 
 function decodeBase64Url(segment: string): string | null {
@@ -92,6 +94,74 @@ function decodeBase64Url(segment: string): string | null {
   return null;
 }
 
+function readEscapedPemNewline(text: string, index: number): { length: number; character: string } | null {
+  if (text[index] !== '\\') return null;
+
+  let escapeEnd = index;
+  while (text[escapeEnd] === '\\') escapeEnd++;
+  const character = text[escapeEnd];
+  if (character !== 'n' && character !== 'r') return null;
+  return { length: escapeEnd - index + 1, character };
+}
+
+function normalizePemNewlines(text: string): string {
+  let normalized = '';
+  let index = 0;
+
+  while (index < text.length) {
+    const escaped = readEscapedPemNewline(text, index);
+    if (!escaped) {
+      normalized += text[index];
+      index++;
+      continue;
+    }
+
+    let nextIndex = index + escaped.length;
+    if (escaped.character === 'r') {
+      const pairedLineFeed = readEscapedPemNewline(text, nextIndex);
+      if (pairedLineFeed?.character === 'n') {
+        nextIndex += pairedLineFeed.length;
+      }
+    }
+
+    normalized += '\n';
+    index = nextIndex;
+  }
+
+  return normalized.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function hasEncodedPrivateKeyBody(followingText: string): boolean {
+  const normalized = normalizePemNewlines(followingText);
+  if (!normalized.startsWith('\n')) return false;
+
+  const lines = normalized.slice(1).split('\n');
+  let lineIndex = 0;
+  while (lineIndex < lines.length && lines[lineIndex].trim() === '') lineIndex++;
+
+  const firstLine = (lines[lineIndex] || '').trim();
+  if (PEM_BASE64_LINE_PATTERN.test(firstLine)) return true;
+  if (!PEM_PROC_TYPE_PATTERN.test(firstLine)) return false;
+
+  lineIndex++;
+  let hasDekInfo = false;
+  let reachedBlankSeparator = false;
+  for (; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex].trim();
+    if (!line) {
+      reachedBlankSeparator = true;
+      lineIndex++;
+      break;
+    }
+    if (!PEM_DEK_INFO_PATTERN.test(line)) return false;
+    hasDekInfo = true;
+  }
+
+  if (!hasDekInfo || !reachedBlankSeparator) return false;
+  while (lineIndex < lines.length && lines[lineIndex].trim() === '') lineIndex++;
+  return PEM_BASE64_LINE_PATTERN.test((lines[lineIndex] || '').trim());
+}
+
 function scanPrivateKeyBlocks(text: string, source?: string): SecretScanFinding[] {
   const findings: SecretScanFinding[] = [];
   PRIVATE_KEY_HEADER_PATTERN.lastIndex = 0;
@@ -100,7 +170,7 @@ function scanPrivateKeyBlocks(text: string, source?: string): SecretScanFinding[
   while ((match = PRIVATE_KEY_HEADER_PATTERN.exec(text)) !== null) {
     const bodyStart = match.index + match[0].length;
     const followingText = text.slice(bodyStart, bodyStart + PRIVATE_KEY_SCAN_WINDOW_BYTES);
-    if (!PRIVATE_KEY_BODY_AFTER_HEADER_PATTERN.test(followingText)) continue;
+    if (!hasEncodedPrivateKeyBody(followingText)) continue;
 
     findings.push({
       kind: 'private-key-block',

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -211,6 +212,8 @@ describe('@digitalcanopy/security public env audit', () => {
 
 describe('@digitalcanopy/security secret scanning', () => {
   const fixtureSecret = (prefix: string, filler: string) => `${prefix}${filler}`;
+  const privateKeyFindings = (text: string) => scanTextForExposedSecrets(text)
+    .filter((finding) => finding.kind === 'private-key-block');
 
   it('detects high-confidence key material without exposing values', () => {
     const openAiKey = fixtureSecret('sk-proj-', 'abcdefghijklmnopqrstuvwxyz');
@@ -239,18 +242,47 @@ describe('@digitalcanopy/security secret scanning', () => {
     const begin = '-----BEGIN PRIVATE KEY-----';
     const end = '-----END PRIVATE KEY-----';
     const encodedBody = 'A'.repeat(64);
-    const privateKeyFindings = (text: string) => scanTextForExposedSecrets(text)
-      .filter((finding) => finding.kind === 'private-key-block');
 
     const realPem = `${begin}\n${encodedBody}\n${end}`;
     const jsEscaped = `const key = "${begin}\\n${encodedBody}\\n${end}";`;
     const jsonEscaped = `{"key":"${begin}\\n${encodedBody}\\n${end}"}`;
+    const sourceMap = JSON.stringify({
+      version: 3,
+      sources: ['bundle.ts'],
+      sourcesContent: [jsEscaped],
+    });
     const bareLiteral = `const pemHeader = "${begin}";`;
 
+    expect(sourceMap).toContain('\\\\n');
     expect(privateKeyFindings(realPem)).toHaveLength(1);
     expect(privateKeyFindings(jsEscaped)).toHaveLength(1);
     expect(privateKeyFindings(jsonEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(sourceMap)).toHaveLength(1);
     expect(privateKeyFindings(bareLiteral)).toEqual([]);
+  });
+
+  it('detects traditional encrypted private keys in raw and escaped forms', () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const encryptedPem = privateKey.export({
+      type: 'pkcs1',
+      format: 'pem',
+      cipher: 'aes-256-cbc',
+      passphrase: 'test-passphrase',
+    }) as string;
+    const jsEscaped = `const key = ${JSON.stringify(encryptedPem)};`;
+    const crlfEscaped = `const key = "${encryptedPem.replace(/\r?\n/g, '\\r\\n')}";`;
+    const sourceMap = JSON.stringify({
+      version: 3,
+      sources: ['bundle.ts'],
+      sourcesContent: [jsEscaped],
+    });
+
+    expect(encryptedPem).toContain('Proc-Type: 4,ENCRYPTED');
+    expect(encryptedPem).toContain('DEK-Info: AES-256-CBC,');
+    expect(privateKeyFindings(encryptedPem)).toHaveLength(1);
+    expect(privateKeyFindings(jsEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(crlfEscaped)).toHaveLength(1);
+    expect(privateKeyFindings(sourceMap)).toHaveLength(1);
   });
 
   it('detects Supabase service_role JWTs but ignores anon JWTs', () => {

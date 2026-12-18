@@ -141,7 +141,7 @@ const result = scanPathsForExposedSecrets(['.next/static', 'out'], {
 });
 ```
 
-The scanner uses high-confidence detectors for private keys, AWS access key IDs, OpenAI keys, GitHub tokens, Stripe live secret keys, Slack tokens, Resend keys, Supabase `service_role` JWTs, and Supabase `sb_secret_` keys. It is not a substitute for GitHub Secret Scanning or provider-side secret scanning.
+The scanner uses high-confidence detectors for private keys, AWS access key IDs, OpenAI keys, GitHub tokens, Stripe live secret keys, Slack tokens, Resend keys, Supabase `service_role` JWTs, and Supabase `sb_secret_` keys. Private-key detection requires encoded key material rather than a bare delimiter and recognizes raw PEM, JavaScript/JSON-escaped, source-map-embedded, and traditional encrypted PEM layouts. It is not a substitute for GitHub Secret Scanning or provider-side secret scanning.
 
 Eligible files larger than `maxFileBytes` are reported in `oversizedFiles` as incomplete scan coverage. Increase the limit only when the artifact is expected to exceed the default and the scan runtime remains acceptable. If no files are scanned, the result includes a `zero-files-scanned` coverage issue so CI does not pass without inspecting artifacts.
 
