@@ -61,9 +61,59 @@ describe('@digitalcanopy/security CSP builders', () => {
     const directives = applyCspNonce(createSunshadeCspDirectives(), nonce, { style: true });
     expect(directives['script-src']).toContain(`'nonce-${nonce}'`);
     expect(directives['style-src']).toContain(`'nonce-${nonce}'`);
+    expect(directives['style-src-attr']).toEqual(["'unsafe-inline'"]);
 
     const policy = buildContentSecurityPolicy(createSunshadeCspDirectives({ scriptNonce: nonce }));
     expect(policy).toContain(`script-src 'self' 'nonce-${nonce}'`);
+  });
+
+  it('keeps inline style attributes allowed when a style nonce is present', () => {
+    const nonce = 'AbCd+/0123456789==';
+    const directives = createSunshadeCspDirectives({
+      environment: 'production',
+      styleNonce: nonce,
+    });
+
+    expect(directives['style-src']).toContain(`'nonce-${nonce}'`);
+    expect(directives['style-src']).toContain("'unsafe-inline'");
+    expect(directives['style-src-attr']).toEqual(["'unsafe-inline'"]);
+
+    const policy = buildContentSecurityPolicy(directives);
+    expect(policy).toContain("style-src-attr 'unsafe-inline'");
+  });
+
+  it('seeds nonce-bearing directives from default-src instead of dropping inherited sources', () => {
+    const directives = applyCspNonce(
+      { 'default-src': ['self', 'https://cdn.example.com'] },
+      'AbCd+/0123456789==',
+      { style: true }
+    );
+
+    expect(directives['script-src']).toEqual([
+      "'self'",
+      'https://cdn.example.com',
+      "'nonce-AbCd+/0123456789=='",
+    ]);
+    expect(directives['style-src']).toEqual([
+      "'self'",
+      'https://cdn.example.com',
+      "'nonce-AbCd+/0123456789=='",
+    ]);
+    expect(directives['style-src-attr']).toBeUndefined();
+  });
+
+  it('preserves an explicit style-src-attr policy when applying a style nonce', () => {
+    const directives = applyCspNonce(
+      {
+        'style-src': ['self', 'unsafe-inline'],
+        'style-src-attr': ['none'],
+      },
+      'AbCd+/0123456789==',
+      { script: false, style: true }
+    );
+
+    expect(directives['style-src']).toContain("'nonce-AbCd+/0123456789=='");
+    expect(directives['style-src-attr']).toEqual(["'none'"]);
   });
 
   it('preserves base64 nonce case and padding while rejecting whitespace-bearing sources', () => {
@@ -208,6 +258,32 @@ describe('@digitalcanopy/security secret scanning', () => {
       expect(result.filesScanned).toBe(1);
       expect(result.findings).toHaveLength(1);
       expect(result.findings[0]).toMatchObject({ kind: 'openai-api-key', source: 'static/bundle.js' });
+      expect(result.oversizedFiles).toEqual([]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports eligible oversized artifacts as incomplete scan coverage', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canopy-security-scan-oversized-'));
+    try {
+      const oversizedPath = path.join(tmpDir, 'bundle.js');
+      fs.writeFileSync(oversizedPath, `console.log("${'x'.repeat(128)}");\n`);
+
+      const result = scanPathsForExposedSecrets([tmpDir], {
+        cwd: tmpDir,
+        maxFileBytes: 16,
+      });
+
+      expect(result.filesScanned).toBe(0);
+      expect(result.findings).toEqual([]);
+      expect(result.oversizedFiles).toEqual([
+        {
+          path: 'bundle.js',
+          sizeBytes: fs.statSync(oversizedPath).size,
+          maxFileBytes: 16,
+        },
+      ]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

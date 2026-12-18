@@ -14,6 +14,8 @@ The package provides:
 
 It does not mutate GitHub, Vercel, Cloudflare, or Supabase control-plane settings. Provider changes should remain operator-reviewed or IaC-backed.
 
+Node.js 20 or newer is the supported server and CLI runtime. `createCspNonce()` uses the global Web Crypto API, which is available by default in Node.js 20+ and modern browser/edge runtimes.
+
 ## Response headers
 
 ```ts
@@ -55,6 +57,8 @@ const csp = buildContentSecurityPolicy(directives);
 The baseline intentionally omits `'unsafe-inline'` from `script-src`. It permits inline styles because several current SunShade UI paths depend on inline style attributes. Tighten style handling per app after validation.
 
 A static CSP in `next.config` can break Next.js runtime inline scripts. Prefer `cspReportOnly: true` during rollout, then either validate that the app works with the static policy or move to nonce-based middleware. `createCspNonce()` and `applyCspNonce()` provide the nonce primitives without tying the package to a Next.js runtime dependency.
+
+When a style nonce is present and inline style attributes are allowed, the helpers express attribute permission through `style-src-attr` separately from the nonce-bearing style-element policy. This avoids browsers discarding `'unsafe-inline'` in `style-src` and accidentally blocking style attributes. `applyCspNonce()` also seeds missing `script-src` or `style-src` directives from `default-src` before adding the nonce so inherited sources are not dropped.
 
 ## Next.js usage
 
@@ -139,6 +143,8 @@ const result = scanPathsForExposedSecrets(['.next/static', 'out'], {
 
 The scanner uses high-confidence detectors for private keys, AWS access key IDs, OpenAI keys, GitHub tokens, Stripe live secret keys, Slack tokens, Resend keys, Supabase `service_role` JWTs, and Supabase `sb_secret_` keys. It is not a substitute for GitHub Secret Scanning or provider-side secret scanning.
 
+Eligible files larger than `maxFileBytes` are reported in `oversizedFiles` as incomplete scan coverage. Increase the limit only when the artifact is expected to exceed the default and the scan runtime remains acceptable.
+
 ## CLI
 
 ```bash
@@ -151,7 +157,7 @@ Commands:
 - `env` audits public environment variable names.
 - `scan` recursively scans `.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.json`, and `.map` files while skipping `node_modules`, `.git`, coverage, Turbo cache, and Next.js cache directories.
 
-The CLI exits non-zero when findings or scan errors exist. Output contains variable names, finding kinds, file paths, and string indexes only; it never prints secret values.
+The CLI exits non-zero when findings, scan errors, or oversized eligible artifacts exist. Output contains variable names, finding kinds, file paths, and string indexes only; it never prints secret values.
 
 ## Rollout guidance
 

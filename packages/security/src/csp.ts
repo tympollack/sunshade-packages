@@ -48,6 +48,7 @@ const DIRECTIVE_ORDER = [
   'default-src',
   'script-src',
   'style-src',
+  'style-src-attr',
   'img-src',
   'font-src',
   'connect-src',
@@ -225,6 +226,9 @@ export function createSunshadeCspDirectives(options: SunshadeCspOptions = {}): C
     'frame-ancestors': ['self'],
   };
 
+  if (options.styleNonce && allowInlineStyles) {
+    directives['style-src-attr'] = unique(['unsafe-inline']);
+  }
   if (includeUpgrade) {
     directives['upgrade-insecure-requests'] = true;
   }
@@ -233,6 +237,17 @@ export function createSunshadeCspDirectives(options: SunshadeCspOptions = {}): C
   }
 
   return directives;
+}
+
+function nonceDirectiveSeed(directives: CspDirectives, name: 'script-src' | 'style-src'): CspDirectiveValue {
+  if (directives[name] !== undefined) return directives[name];
+  if (directives['default-src'] !== undefined) return directives['default-src'];
+  return ['self'];
+}
+
+function cspValueIncludes(value: CspDirectiveValue, source: string): boolean {
+  const values = valuesFor(value);
+  return Array.isArray(values) && values.includes(source);
 }
 
 export function applyCspNonce(
@@ -247,15 +262,20 @@ export function applyCspNonce(
   const next = mergeCspDirectives(directives);
   if (options.script !== false) {
     next['script-src'] = mergeCspDirectives(
-      { 'script-src': next['script-src'] || ['self'] },
+      { 'script-src': nonceDirectiveSeed(next, 'script-src') },
       { 'script-src': [nonceValue] }
     )['script-src'];
   }
   if (options.style) {
+    const styleSeed = nonceDirectiveSeed(next, 'style-src');
+    const allowsInlineStyleAttributes = cspValueIncludes(styleSeed, "'unsafe-inline'");
     next['style-src'] = mergeCspDirectives(
-      { 'style-src': next['style-src'] || ['self'] },
+      { 'style-src': styleSeed },
       { 'style-src': [nonceValue] }
     )['style-src'];
+    if (allowsInlineStyleAttributes && next['style-src-attr'] === undefined) {
+      next['style-src-attr'] = unique(['unsafe-inline']);
+    }
   }
   return next;
 }

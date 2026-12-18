@@ -10,10 +10,17 @@ export interface ScanPathsOptions {
   maxFindingsPerKind?: number;
 }
 
+export interface OversizedFileSkip {
+  path: string;
+  sizeBytes: number;
+  maxFileBytes: number;
+}
+
 export interface ScanPathsResult {
   filesScanned: number;
   filesSkipped: number;
   findings: SecretScanFinding[];
+  oversizedFiles: OversizedFileSkip[];
   errors: Array<{ path: string; message: string }>;
 }
 
@@ -41,10 +48,17 @@ function displayPath(filePath: string, cwd?: string): string {
 export function collectFilesForSecretScan(
   inputPaths: readonly string[],
   options: ScanPathsOptions = {}
-): { files: string[]; skipped: number; errors: Array<{ path: string; message: string }> } {
+): {
+  files: string[];
+  skipped: number;
+  oversizedFiles: OversizedFileSkip[];
+  errors: Array<{ path: string; message: string }>;
+} {
   const extensions = new Set((options.extensions || DEFAULT_EXTENSIONS).map((ext) => ext.toLowerCase()));
+  const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const files = new Set<string>();
   const visitedDirectories = new Set<string>();
+  const oversizedFiles: OversizedFileSkip[] = [];
   const errors: Array<{ path: string; message: string }> = [];
   let skipped = 0;
 
@@ -92,7 +106,8 @@ export function collectFilesForSecretScan(
       skipped++;
       return;
     }
-    if (stat.size > (options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES)) {
+    if (stat.size > maxFileBytes) {
+      oversizedFiles.push({ path: realPath, sizeBytes: stat.size, maxFileBytes });
       skipped++;
       return;
     }
@@ -104,7 +119,7 @@ export function collectFilesForSecretScan(
     visit(path.resolve(inputPath));
   }
 
-  return { files: Array.from(files).sort(), skipped, errors };
+  return { files: Array.from(files).sort(), skipped, oversizedFiles, errors };
 }
 
 export function scanPathsForExposedSecrets(
@@ -138,6 +153,10 @@ export function scanPathsForExposedSecrets(
     filesScanned,
     filesSkipped,
     findings: findings.sort((a, b) => String(a.source).localeCompare(String(b.source)) || a.index - b.index),
+    oversizedFiles: collected.oversizedFiles.map((file) => ({
+      ...file,
+      path: displayPath(file.path, options.cwd),
+    })),
     errors,
   };
 }

@@ -88,7 +88,7 @@ Options:
   --json              Emit machine-readable JSON.
   --prefix <prefix>   Additional public env prefix for env audits; repeatable.
   --ext <list>        Comma-separated extensions for scan (defaults to js,mjs,cjs,html,htm,json,map).
-  --max-file-bytes    Maximum file size scanned (default 15728640).
+  --max-file-bytes    Maximum file size scanned; larger eligible files fail coverage (default 15728640).
   --include-node-modules  Include node_modules when scanning recursively.
   -h, --help          Show this help message
 
@@ -133,24 +133,33 @@ export async function main(
     maxFileBytes: options.maxFileBytes,
   });
 
+  const scanIncomplete = result.oversizedFiles.length > 0 || result.errors.length > 0;
   const payload = {
-    ok: result.findings.length === 0 && result.errors.length === 0,
+    ok: result.findings.length === 0 && !scanIncomplete,
     filesScanned: result.filesScanned,
     filesSkipped: result.filesSkipped,
     findings: result.findings,
+    oversizedFiles: result.oversizedFiles,
     errors: result.errors,
   };
 
   if (options.json) {
     console.log(JSON.stringify(payload, null, 2));
   } else {
-    if (result.findings.length === 0) {
+    if (result.findings.length === 0 && !scanIncomplete) {
       console.log(`[canopy-security] No high-confidence secrets detected in ${result.filesScanned} scanned files.`);
     } else {
-      console.error(`[canopy-security] High-confidence secret findings: ${result.findings.length}`);
+      if (result.findings.length === 0) {
+        console.error('[canopy-security] No high-confidence secrets detected, but scan coverage is incomplete.');
+      } else {
+        console.error(`[canopy-security] High-confidence secret findings: ${result.findings.length}`);
+      }
       for (const finding of result.findings) {
         console.error(`  ${finding.severity.toUpperCase()} ${finding.kind} at ${finding.source || '<input>'}:${finding.index}`);
       }
+    }
+    for (const file of result.oversizedFiles) {
+      console.error(`  SKIPPED ${file.path}: ${file.sizeBytes} bytes exceeds --max-file-bytes ${file.maxFileBytes}`);
     }
     for (const error of result.errors) {
       console.error(`  ERROR ${error.path}: ${error.message}`);
