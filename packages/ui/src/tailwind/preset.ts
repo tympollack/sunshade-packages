@@ -1,5 +1,6 @@
 ﻿import { sunshadeColors, cozyColors } from '../tokens/colors';
 import { fontStacks } from '../tokens/typography';
+import { scrollbarPlugin } from './scrollbarPlugin';
 
 /**
  * Shared Tailwind CSS Configuration Preset for @sunshade/ui
@@ -56,6 +57,7 @@ export const sunshadeTailwindPreset = {
       },
     },
   },
+  plugins: [scrollbarPlugin],
 };
 
 export default sunshadeTailwindPreset;

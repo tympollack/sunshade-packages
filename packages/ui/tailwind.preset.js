@@ -2,6 +2,92 @@
  * Shared Tailwind CSS Configuration Preset for @sunshade/ui
  * CommonJS export for tailwind.config.js consumers.
  */
+function flattenColorPalette(colors, prefix = '') {
+  const result = {};
+
+  for (const [key, value] of Object.entries(colors || {})) {
+    const nextKey = prefix ? (key === 'DEFAULT' ? prefix : `${prefix}-${key}`) : key;
+
+    if (typeof value === 'string') {
+      result[nextKey] = value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      Object.assign(result, flattenColorPalette(value, nextKey));
+    }
+  }
+
+  return result;
+}
+
+const scopedScrollbarUtilities = {
+  '.scrollbar-thin': {
+    '&::-webkit-scrollbar': {
+      width: 'var(--dc-scrollbar-size, 6px)',
+      height: 'var(--dc-scrollbar-size, 6px)',
+    },
+    '&::-webkit-scrollbar-track': {
+      background: 'var(--dc-scrollbar-track, transparent)',
+    },
+    '&::-webkit-scrollbar-thumb': {
+      'background-color': 'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4))',
+      'border-radius': 'var(--dc-scrollbar-radius, 9999px)',
+    },
+    '&::-webkit-scrollbar-thumb:hover': {
+      'background-color': 'var(--dc-scrollbar-thumb-hover, rgba(113, 113, 122, 0.65))',
+    },
+    '&::-webkit-scrollbar-corner': {
+      background: 'transparent',
+    },
+  },
+  ':where(.scrollbar-thin *)': {
+    'scrollbar-color': 'auto',
+    '--dc-scrollbar-thumb': 'initial',
+    '--dc-scrollbar-thumb-hover': 'initial',
+    '--dc-scrollbar-track': 'initial',
+    '--dc-scrollbar-size': 'initial',
+    '--dc-scrollbar-radius': 'initial',
+  },
+  '@supports not selector(::-webkit-scrollbar)': {
+    '.scrollbar-thin': {
+      'scrollbar-width': 'thin',
+      'scrollbar-color':
+        'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4)) var(--dc-scrollbar-track, transparent)',
+    },
+  },
+  '.scrollbar-none': {
+    'scrollbar-width': 'none',
+    '-ms-overflow-style': 'none',
+    '&::-webkit-scrollbar': {
+      display: 'none',
+    },
+  },
+};
+
+const scrollbarPlugin = {
+  handler({ addUtilities, matchUtilities, theme }) {
+    addUtilities(scopedScrollbarUtilities);
+
+    if (typeof matchUtilities === 'function') {
+      const rawColors = typeof theme === 'function' ? theme('colors', {}) : {};
+      const values = rawColors && typeof rawColors === 'object' ? flattenColorPalette(rawColors) : {};
+
+      matchUtilities(
+        {
+          'scrollbar-thumb': (value) => ({
+            '--dc-scrollbar-thumb': value,
+          }),
+          'scrollbar-thumb-hover': (value) => ({
+            '--dc-scrollbar-thumb-hover': value,
+          }),
+          'scrollbar-track': (value) => ({
+            '--dc-scrollbar-track': value,
+          }),
+        },
+        { values, type: 'color' }
+      );
+    }
+  },
+};
+
 module.exports = {
   darkMode: ['class', '[data-theme=\"dark\"]'],
   theme: {
@@ -54,4 +140,5 @@ module.exports = {
       },
     },
   },
+  plugins: [scrollbarPlugin],
 };
