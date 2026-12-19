@@ -4,46 +4,61 @@
  * Strictly scoped to opt-in containers (never global `::-webkit-scrollbar` or `*`).
  * Customize via CSS custom properties or the Tailwind preset's
  * `scrollbar-thumb-*`, `scrollbar-thumb-hover-*`, and `scrollbar-track-*` utilities.
+ *
+ * Wrapped in `@layer components` and using `var()` fallbacks so Tailwind v4
+ * `@layer utilities` color helpers always win regardless of import order.
  */
 
-.scrollbar-thin {
-  --dc-scrollbar-track: transparent;
-  --dc-scrollbar-thumb: rgba(113, 113, 122, 0.4);
-  --dc-scrollbar-thumb-hover: rgba(113, 113, 122, 0.65);
-  --dc-scrollbar-size: 6px;
-  --dc-scrollbar-radius: 9999px;
+@layer components {
+  .scrollbar-thin::-webkit-scrollbar {
+    width: var(--dc-scrollbar-size, 6px);
+    height: var(--dc-scrollbar-size, 6px);
+  }
 
-  scrollbar-width: thin;
-  scrollbar-color: var(--dc-scrollbar-thumb) var(--dc-scrollbar-track);
-}
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: var(--dc-scrollbar-track, transparent);
+  }
 
-.scrollbar-thin::-webkit-scrollbar {
-  width: var(--dc-scrollbar-size);
-  height: var(--dc-scrollbar-size);
-}
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4));
+    border-radius: var(--dc-scrollbar-radius, 9999px);
+  }
 
-.scrollbar-thin::-webkit-scrollbar-track {
-  background: var(--dc-scrollbar-track);
-}
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background-color: var(--dc-scrollbar-thumb-hover, rgba(113, 113, 122, 0.65));
+  }
 
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background-color: var(--dc-scrollbar-thumb);
-  border-radius: var(--dc-scrollbar-radius);
-}
+  .scrollbar-thin::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 
-.scrollbar-thin::-webkit-scrollbar-thumb:hover {
-  background-color: var(--dc-scrollbar-thumb-hover);
-}
+  /* Prevent inherited scrollbar-color and custom properties from leaking into descendants. */
+  :where(.scrollbar-thin *) {
+    scrollbar-color: auto;
+    --dc-scrollbar-thumb: initial;
+    --dc-scrollbar-thumb-hover: initial;
+    --dc-scrollbar-track: initial;
+    --dc-scrollbar-size: initial;
+    --dc-scrollbar-radius: initial;
+  }
 
-.scrollbar-thin::-webkit-scrollbar-corner {
-  background: transparent;
-}
+  /* Only apply standard properties when ::-webkit-scrollbar is unsupported (e.g. Firefox),
+     because non-auto scrollbar-width/color disables ::-webkit-scrollbar-thumb:hover in Chromium. */
+  @supports not selector(::-webkit-scrollbar) {
+    .scrollbar-thin {
+      scrollbar-width: thin;
+      scrollbar-color:
+        var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4))
+        var(--dc-scrollbar-track, transparent);
+    }
+  }
 
-.scrollbar-none {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
 
-.scrollbar-none::-webkit-scrollbar {
-  display: none;
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
 }

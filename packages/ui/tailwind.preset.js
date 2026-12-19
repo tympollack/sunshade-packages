@@ -20,29 +20,37 @@ function flattenColorPalette(colors, prefix = '') {
 
 const scopedScrollbarUtilities = {
   '.scrollbar-thin': {
-    '--dc-scrollbar-track': 'transparent',
-    '--dc-scrollbar-thumb': 'rgba(113, 113, 122, 0.4)',
-    '--dc-scrollbar-thumb-hover': 'rgba(113, 113, 122, 0.65)',
-    '--dc-scrollbar-size': '6px',
-    '--dc-scrollbar-radius': '9999px',
-    'scrollbar-width': 'thin',
-    'scrollbar-color': 'var(--dc-scrollbar-thumb) var(--dc-scrollbar-track)',
     '&::-webkit-scrollbar': {
-      width: 'var(--dc-scrollbar-size)',
-      height: 'var(--dc-scrollbar-size)',
+      width: 'var(--dc-scrollbar-size, 6px)',
+      height: 'var(--dc-scrollbar-size, 6px)',
     },
     '&::-webkit-scrollbar-track': {
-      background: 'var(--dc-scrollbar-track)',
+      background: 'var(--dc-scrollbar-track, transparent)',
     },
     '&::-webkit-scrollbar-thumb': {
-      'background-color': 'var(--dc-scrollbar-thumb)',
-      'border-radius': 'var(--dc-scrollbar-radius)',
+      'background-color': 'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4))',
+      'border-radius': 'var(--dc-scrollbar-radius, 9999px)',
     },
     '&::-webkit-scrollbar-thumb:hover': {
-      'background-color': 'var(--dc-scrollbar-thumb-hover)',
+      'background-color': 'var(--dc-scrollbar-thumb-hover, rgba(113, 113, 122, 0.65))',
     },
     '&::-webkit-scrollbar-corner': {
       background: 'transparent',
+    },
+  },
+  ':where(.scrollbar-thin *)': {
+    'scrollbar-color': 'auto',
+    '--dc-scrollbar-thumb': 'initial',
+    '--dc-scrollbar-thumb-hover': 'initial',
+    '--dc-scrollbar-track': 'initial',
+    '--dc-scrollbar-size': 'initial',
+    '--dc-scrollbar-radius': 'initial',
+  },
+  '@supports not selector(::-webkit-scrollbar)': {
+    '.scrollbar-thin': {
+      'scrollbar-width': 'thin',
+      'scrollbar-color':
+        'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4)) var(--dc-scrollbar-track, transparent)',
     },
   },
   '.scrollbar-none': {

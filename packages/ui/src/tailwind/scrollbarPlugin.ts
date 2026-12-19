@@ -1,4 +1,5 @@
-export type CssRuleMap = Record<string, string | Record<string, string>>;
+export type CssRuleValue = string | Record<string, string | Record<string, string>>;
+export type CssRuleMap = Record<string, CssRuleValue>;
 
 export interface TailwindPluginApi {
   addUtilities: (utilities: Record<string, CssRuleMap>) => void;
@@ -42,29 +43,37 @@ export function flattenColorPalette(
 
 export const SCOPED_SCROLLBAR_UTILITIES: Record<string, CssRuleMap> = {
   '.scrollbar-thin': {
-    '--dc-scrollbar-track': 'transparent',
-    '--dc-scrollbar-thumb': 'rgba(113, 113, 122, 0.4)',
-    '--dc-scrollbar-thumb-hover': 'rgba(113, 113, 122, 0.65)',
-    '--dc-scrollbar-size': '6px',
-    '--dc-scrollbar-radius': '9999px',
-    'scrollbar-width': 'thin',
-    'scrollbar-color': 'var(--dc-scrollbar-thumb) var(--dc-scrollbar-track)',
     '&::-webkit-scrollbar': {
-      width: 'var(--dc-scrollbar-size)',
-      height: 'var(--dc-scrollbar-size)',
+      width: 'var(--dc-scrollbar-size, 6px)',
+      height: 'var(--dc-scrollbar-size, 6px)',
     },
     '&::-webkit-scrollbar-track': {
-      background: 'var(--dc-scrollbar-track)',
+      background: 'var(--dc-scrollbar-track, transparent)',
     },
     '&::-webkit-scrollbar-thumb': {
-      'background-color': 'var(--dc-scrollbar-thumb)',
-      'border-radius': 'var(--dc-scrollbar-radius)',
+      'background-color': 'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4))',
+      'border-radius': 'var(--dc-scrollbar-radius, 9999px)',
     },
     '&::-webkit-scrollbar-thumb:hover': {
-      'background-color': 'var(--dc-scrollbar-thumb-hover)',
+      'background-color': 'var(--dc-scrollbar-thumb-hover, rgba(113, 113, 122, 0.65))',
     },
     '&::-webkit-scrollbar-corner': {
       background: 'transparent',
+    },
+  },
+  ':where(.scrollbar-thin *)': {
+    'scrollbar-color': 'auto',
+    '--dc-scrollbar-thumb': 'initial',
+    '--dc-scrollbar-thumb-hover': 'initial',
+    '--dc-scrollbar-track': 'initial',
+    '--dc-scrollbar-size': 'initial',
+    '--dc-scrollbar-radius': 'initial',
+  },
+  '@supports not selector(::-webkit-scrollbar)': {
+    '.scrollbar-thin': {
+      'scrollbar-width': 'thin',
+      'scrollbar-color':
+        'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4)) var(--dc-scrollbar-track, transparent)',
     },
   },
   '.scrollbar-none': {
@@ -81,7 +90,10 @@ export const SCOPED_SCROLLBAR_UTILITIES: Record<string, CssRuleMap> = {
  * providing strictly scoped `.scrollbar-thin` and `.scrollbar-none` utilities plus
  * `scrollbar-thumb-*`, `scrollbar-thumb-hover-*`, and `scrollbar-track-*` color helpers.
  *
- * Avoids any global `::-webkit-scrollbar` or `* { scrollbar-width }` leakage.
+ * Avoids global `::-webkit-scrollbar` / `* { scrollbar-width }` leakage, prevents
+ * inherited `scrollbar-color` / custom property bleed into nested containers, and gates
+ * standard properties to browsers without `::-webkit-scrollbar` so WebKit thumb hover
+ * states, sizing, and radius remain active in Chromium.
  */
 export const scrollbarPlugin: TailwindPluginObject = {
   handler({ addUtilities, matchUtilities, theme }) {
