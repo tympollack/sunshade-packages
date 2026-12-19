@@ -41,6 +41,7 @@
       "types": "./src/styles/tailwind.config.ts",
       "default": "./src/styles/tailwind.config.ts"
     },
+    "./styles/scrollbar.css": "./src/styles/scrollbar.css",
     "./tailwind": {
       "types": "./src/tailwind/index.ts",
       "default": "./src/tailwind/index.ts"
