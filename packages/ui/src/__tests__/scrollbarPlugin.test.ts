@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { sunshadeTailwindPreset } from '../tailwind/preset';
 import {
   flattenColorPalette,
+  SCOPED_SCROLLBAR_RESET,
   SCOPED_SCROLLBAR_UTILITIES,
   scrollbarPlugin,
 } from '../tailwind/scrollbarPlugin';
@@ -31,8 +32,9 @@ describe('Scoped Scrollbar Utilities (@digitalcanopy/ui)', () => {
     });
   });
 
-  it('registers scoped .scrollbar-thin, descendant reset, @supports-gated standard rules, and .scrollbar-none', () => {
+  it('registers Tailwind-v4-valid single-class utility keys, nested @supports rules, and addBase descendant reset', () => {
     const addUtilities = vi.fn();
+    const addBase = vi.fn();
     const matchUtilities = vi.fn();
     const theme = vi.fn().mockReturnValue({
       transparent: 'transparent',
@@ -40,16 +42,16 @@ describe('Scoped Scrollbar Utilities (@digitalcanopy/ui)', () => {
       stone: { 700: '#44403c' },
     });
 
-    scrollbarPlugin.handler({ addUtilities, matchUtilities, theme });
+    scrollbarPlugin.handler({ addUtilities, addBase, matchUtilities, theme });
 
     expect(addUtilities).toHaveBeenCalledTimes(1);
     const utilities = addUtilities.mock.calls[0][0];
-    expect(Object.keys(utilities)).toEqual([
-      '.scrollbar-thin',
-      ':where(.scrollbar-thin *)',
-      '@supports not selector(::-webkit-scrollbar)',
-      '.scrollbar-none',
-    ]);
+
+    // Tailwind v4 rejects non-class top-level keys (such as `@supports` or `:where(...)`) in addUtilities.
+    expect(Object.keys(utilities)).toEqual(['.scrollbar-thin', '.scrollbar-none']);
+    for (const key of Object.keys(utilities)) {
+      expect(key).toMatch(/^\.[a-z][a-z0-9-]*$/);
+    }
 
     // Never sets non-auto scrollbar-width/color on .scrollbar-thin unconditionally
     // (which disables ::-webkit-scrollbar-thumb:hover, width, and radius in Chromium).
@@ -61,20 +63,22 @@ describe('Scoped Scrollbar Utilities (@digitalcanopy/ui)', () => {
     expect(utilities['.scrollbar-thin']['&::-webkit-scrollbar-thumb']).toBeDefined();
     expect(utilities['.scrollbar-thin']['&::-webkit-scrollbar-thumb:hover']).toBeDefined();
 
-    // Resets inherited scrollbar-color and custom properties for nested containers at zero specificity.
-    expect(utilities[':where(.scrollbar-thin *)']).toMatchObject({
+    // Standard properties are nested inside .scrollbar-thin under @supports (valid in both TW v3 & v4).
+    const supportsRules = utilities['.scrollbar-thin']['@supports not selector(::-webkit-scrollbar)'];
+    expect(supportsRules).toMatchObject({
+      'scrollbar-width': 'thin',
+    });
+    expect(utilities['.scrollbar-none']['scrollbar-width']).toBe('none');
+
+    // Resets inherited scrollbar-color and custom properties via addBase at zero specificity.
+    expect(addBase).toHaveBeenCalledTimes(1);
+    expect(addBase).toHaveBeenCalledWith(SCOPED_SCROLLBAR_RESET);
+    expect(addBase.mock.calls[0][0][':where(.scrollbar-thin *)']).toMatchObject({
       'scrollbar-color': 'auto',
       '--dc-scrollbar-thumb': 'initial',
       '--dc-scrollbar-thumb-hover': 'initial',
       '--dc-scrollbar-track': 'initial',
     });
-
-    // Standard properties are gated to engines without ::-webkit-scrollbar (e.g. Firefox).
-    const supportsRules = utilities['@supports not selector(::-webkit-scrollbar)'];
-    expect(supportsRules['.scrollbar-thin']).toMatchObject({
-      'scrollbar-width': 'thin',
-    });
-    expect(utilities['.scrollbar-none']['scrollbar-width']).toBe('none');
 
     expect(matchUtilities).toHaveBeenCalledTimes(1);
     const [matchers, options] = matchUtilities.mock.calls[0];
@@ -103,24 +107,30 @@ describe('Scoped Scrollbar Utilities (@digitalcanopy/ui)', () => {
     expect(Array.isArray(cjsPreset.plugins)).toBe(true);
 
     const tsAddUtilities = vi.fn();
+    const tsAddBase = vi.fn();
     const tsMatchUtilities = vi.fn();
     const cjsAddUtilities = vi.fn();
+    const cjsAddBase = vi.fn();
     const cjsMatchUtilities = vi.fn();
     const theme = () => ({ stone: { 700: '#44403c' }, transparent: 'transparent' });
 
     sunshadeTailwindPreset.plugins[0].handler({
       addUtilities: tsAddUtilities,
+      addBase: tsAddBase,
       matchUtilities: tsMatchUtilities,
       theme,
     });
     cjsPreset.plugins[0].handler({
       addUtilities: cjsAddUtilities,
+      addBase: cjsAddBase,
       matchUtilities: cjsMatchUtilities,
       theme,
     });
 
     expect(cjsAddUtilities.mock.calls[0][0]).toEqual(SCOPED_SCROLLBAR_UTILITIES);
     expect(cjsAddUtilities.mock.calls[0][0]).toEqual(tsAddUtilities.mock.calls[0][0]);
+    expect(cjsAddBase.mock.calls[0][0]).toEqual(SCOPED_SCROLLBAR_RESET);
+    expect(cjsAddBase.mock.calls[0][0]).toEqual(tsAddBase.mock.calls[0][0]);
     expect(cjsMatchUtilities.mock.calls[0][1]).toEqual(tsMatchUtilities.mock.calls[0][1]);
   });
 

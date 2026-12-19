@@ -37,17 +37,7 @@ const scopedScrollbarUtilities = {
     '&::-webkit-scrollbar-corner': {
       background: 'transparent',
     },
-  },
-  ':where(.scrollbar-thin *)': {
-    'scrollbar-color': 'auto',
-    '--dc-scrollbar-thumb': 'initial',
-    '--dc-scrollbar-thumb-hover': 'initial',
-    '--dc-scrollbar-track': 'initial',
-    '--dc-scrollbar-size': 'initial',
-    '--dc-scrollbar-radius': 'initial',
-  },
-  '@supports not selector(::-webkit-scrollbar)': {
-    '.scrollbar-thin': {
+    '@supports not selector(::-webkit-scrollbar)': {
       'scrollbar-width': 'thin',
       'scrollbar-color':
         'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4)) var(--dc-scrollbar-track, transparent)',
@@ -62,9 +52,26 @@ const scopedScrollbarUtilities = {
   },
 };
 
+const scopedScrollbarReset = {
+  ':where(.scrollbar-thin *)': {
+    'scrollbar-color': 'auto',
+    '--dc-scrollbar-thumb': 'initial',
+    '--dc-scrollbar-thumb-hover': 'initial',
+    '--dc-scrollbar-track': 'initial',
+    '--dc-scrollbar-size': 'initial',
+    '--dc-scrollbar-radius': 'initial',
+  },
+};
+
 const scrollbarPlugin = {
-  handler({ addUtilities, matchUtilities, theme }) {
+  handler({ addUtilities, addBase, addComponents, matchUtilities, theme }) {
     addUtilities(scopedScrollbarUtilities);
+
+    if (typeof addBase === 'function') {
+      addBase(scopedScrollbarReset);
+    } else if (typeof addComponents === 'function') {
+      addComponents(scopedScrollbarReset);
+    }
 
     if (typeof matchUtilities === 'function') {
       const rawColors = typeof theme === 'function' ? theme('colors', {}) : {};
