@@ -3,6 +3,8 @@ export type CssRuleMap = Record<string, CssRuleValue>;
 
 export interface TailwindPluginApi {
   addUtilities: (utilities: Record<string, CssRuleMap>) => void;
+  addComponents?: (components: Record<string, CssRuleMap>) => void;
+  addBase?: (base: Record<string, CssRuleMap>) => void;
   matchUtilities?: (
     utilities: Record<string, (value: string) => Record<string, string>>,
     options?: {
@@ -60,17 +62,7 @@ export const SCOPED_SCROLLBAR_UTILITIES: Record<string, CssRuleMap> = {
     '&::-webkit-scrollbar-corner': {
       background: 'transparent',
     },
-  },
-  ':where(.scrollbar-thin *)': {
-    'scrollbar-color': 'auto',
-    '--dc-scrollbar-thumb': 'initial',
-    '--dc-scrollbar-thumb-hover': 'initial',
-    '--dc-scrollbar-track': 'initial',
-    '--dc-scrollbar-size': 'initial',
-    '--dc-scrollbar-radius': 'initial',
-  },
-  '@supports not selector(::-webkit-scrollbar)': {
-    '.scrollbar-thin': {
+    '@supports not selector(::-webkit-scrollbar)': {
       'scrollbar-width': 'thin',
       'scrollbar-color':
         'var(--dc-scrollbar-thumb, rgba(113, 113, 122, 0.4)) var(--dc-scrollbar-track, transparent)',
@@ -85,19 +77,36 @@ export const SCOPED_SCROLLBAR_UTILITIES: Record<string, CssRuleMap> = {
   },
 };
 
+export const SCOPED_SCROLLBAR_RESET: Record<string, CssRuleMap> = {
+  ':where(.scrollbar-thin *)': {
+    'scrollbar-color': 'auto',
+    '--dc-scrollbar-thumb': 'initial',
+    '--dc-scrollbar-thumb-hover': 'initial',
+    '--dc-scrollbar-track': 'initial',
+    '--dc-scrollbar-size': 'initial',
+    '--dc-scrollbar-radius': 'initial',
+  },
+};
+
 /**
  * Dependency-free Tailwind CSS plugin (compatible with Tailwind v3 and v4 @config)
  * providing strictly scoped `.scrollbar-thin` and `.scrollbar-none` utilities plus
  * `scrollbar-thumb-*`, `scrollbar-thumb-hover-*`, and `scrollbar-track-*` color helpers.
  *
- * Avoids global `::-webkit-scrollbar` / `* { scrollbar-width }` leakage, prevents
- * inherited `scrollbar-color` / custom property bleed into nested containers, and gates
- * standard properties to browsers without `::-webkit-scrollbar` so WebKit thumb hover
- * states, sizing, and radius remain active in Chromium.
+ * Keeps top-level `addUtilities` keys to single class names (required by Tailwind v4),
+ * isolates the descendant reset into `addBase` (zero specificity `:where()`), and nests
+ * `@supports not selector(::-webkit-scrollbar)` inside `.scrollbar-thin` so WebKit
+ * thumb hover states, sizing, and radius remain active in Chromium.
  */
 export const scrollbarPlugin: TailwindPluginObject = {
-  handler({ addUtilities, matchUtilities, theme }) {
+  handler({ addUtilities, addBase, addComponents, matchUtilities, theme }) {
     addUtilities(SCOPED_SCROLLBAR_UTILITIES);
+
+    if (typeof addBase === 'function') {
+      addBase(SCOPED_SCROLLBAR_RESET);
+    } else if (typeof addComponents === 'function') {
+      addComponents(SCOPED_SCROLLBAR_RESET);
+    }
 
     if (typeof matchUtilities === 'function') {
       const rawColors = typeof theme === 'function' ? theme('colors', {}) : {};
