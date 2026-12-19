@@ -1,0 +1,49 @@
+/*
+ * @digitalcanopy/ui - Scoped Scrollbar Utilities
+ *
+ * Strictly scoped to opt-in containers (never global `::-webkit-scrollbar` or `*`).
+ * Customize via CSS custom properties or the Tailwind preset's
+ * `scrollbar-thumb-*`, `scrollbar-thumb-hover-*`, and `scrollbar-track-*` utilities.
+ */
+
+.scrollbar-thin {
+  --dc-scrollbar-track: transparent;
+  --dc-scrollbar-thumb: rgba(113, 113, 122, 0.4);
+  --dc-scrollbar-thumb-hover: rgba(113, 113, 122, 0.65);
+  --dc-scrollbar-size: 6px;
+  --dc-scrollbar-radius: 9999px;
+
+  scrollbar-width: thin;
+  scrollbar-color: var(--dc-scrollbar-thumb) var(--dc-scrollbar-track);
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: var(--dc-scrollbar-size);
+  height: var(--dc-scrollbar-size);
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: var(--dc-scrollbar-track);
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background-color: var(--dc-scrollbar-thumb);
+  border-radius: var(--dc-scrollbar-radius);
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background-color: var(--dc-scrollbar-thumb-hover);
+}
+
+.scrollbar-thin::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
