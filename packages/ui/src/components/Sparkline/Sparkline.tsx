@@ -1,3 +1,4 @@
+'use client';
 import React, { useState, useRef, useId, useMemo } from 'react';
 import { cn } from '../../utils/cn';
 

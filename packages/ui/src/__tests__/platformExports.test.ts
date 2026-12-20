@@ -12,6 +12,9 @@ const BANNED_WEB_MODULES = new Set([
   'solito',
 ]);
 
+const HOOK_OR_PORTAL_PATTERN =
+  /\b(useState|useEffect|useRef|useId|useCallback|useMemo|useContext|useLayoutEffect|createPortal)\b/;
+
 function extractImportSpecifiers(source: string): string[] {
   const specs: string[] = [];
   const regex = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
@@ -89,10 +92,18 @@ describe('Platform Subpath Exports (@digitalcanopy/ui/web & /native)', () => {
     }
   });
 
-  it('keeps @digitalcanopy/ui/web strictly free of react-native, nativewind, and solito imports', () => {
+  it('keeps @digitalcanopy/ui/web barrel server-safe and strictly free of RN imports', () => {
     const webEntry = path.join(SRC_ROOT, 'web.ts');
     const source = fs.readFileSync(webEntry, 'utf8');
-    expect(source.startsWith("'use client';")).toBe(true);
+
+    // Barrel must NOT carry 'use client' (which turns `cn`, `tokens`, `SiteFooter` into client references).
+    expect(source.trimStart().startsWith("'use client'")).toBe(false);
+
+    const cnSource = fs.readFileSync(path.join(SRC_ROOT, 'utils/cn.ts'), 'utf8');
+    expect(cnSource.trimStart().startsWith("'use client'")).toBe(false);
+
+    const footerSource = fs.readFileSync(path.join(SRC_ROOT, 'components/SiteFooter.tsx'), 'utf8');
+    expect(footerSource.trimStart().startsWith("'use client'")).toBe(false);
 
     const { visitedFiles, externalModules } = collectTransitiveImports(webEntry);
     expect(visitedFiles.length).toBeGreaterThan(10);
@@ -100,6 +111,16 @@ describe('Platform Subpath Exports (@digitalcanopy/ui/web & /native)', () => {
     for (const banned of BANNED_WEB_MODULES) {
       expect(externalModules.has(banned)).toBe(false);
     }
+
+    // Every interactive module under /web that uses hooks or createPortal must declare 'use client'.
+    const missingDirective: string[] = [];
+    for (const file of visitedFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      if (HOOK_OR_PORTAL_PATTERN.test(content) && !content.trimStart().startsWith("'use client'")) {
+        missingDirective.push(path.relative(SRC_ROOT, file));
+      }
+    }
+    expect(missingDirective).toEqual([]);
   });
 
   it('keeps @digitalcanopy/ui/modal-manager strictly DOM-only with zero RN or React runtime imports', () => {

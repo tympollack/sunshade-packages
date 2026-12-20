@@ -1,10 +1,10 @@
-'use client';
-
 /**
  * @digitalcanopy/ui/web
  *
  * Pure DOM / React web entry point (zero react-native, nativewind, or solito imports).
- * Safe for Next.js App Router, Vite, and standard React web apps without RN aliases.
+ * Safe for Next.js App Router (both Server Components importing helpers like `cn`/`tokens`/`SiteFooter`
+ * and Client Components importing interactive primitives with module-level `'use client'` boundaries),
+ * Vite, and standard React web apps without RN aliases.
  */
 
 // Shared design tokens, fonts, Tailwind helpers, and utilities
