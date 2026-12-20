@@ -1,3 +1,4 @@
+'use client';
 import React, { useState, useRef, useEffect, useCallback, cloneElement } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../utils/cn';
