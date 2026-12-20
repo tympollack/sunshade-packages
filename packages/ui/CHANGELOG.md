@@ -1,5 +1,11 @@
 # @digitalcanopy/ui
 
+## 0.6.0
+
+### Minor Changes
+
+- fd11815: Add platform-scoped subpath exports (`@digitalcanopy/ui/web`, `@digitalcanopy/ui/native`, and `@digitalcanopy/ui/modal-manager`) while keeping the root export (`.`) unchanged for backward compatibility. `@digitalcanopy/ui/web` is marked `'use client';` and excludes all `react-native`, `nativewind`, and `solito` imports so Next.js and pure React web apps can import DOM primitives and modal scroll-locking helpers cleanly.
+
 ## 0.5.0
 
 ### Minor Changes
