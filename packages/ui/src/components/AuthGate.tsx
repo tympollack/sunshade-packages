@@ -1,6 +1,19 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { supabase } from '@digitalcanopy/supabase';
+import { supabase as defaultSupabase } from '@digitalcanopy/supabase';
+
+export type AuthGateSupabaseClient = typeof defaultSupabase;
+
+export interface LoginFormProps {
+  /** Optional caller-provided Supabase client (required for non-Next apps such as Vite). */
+  supabaseClient?: AuthGateSupabaseClient;
+}
+
+export interface AuthGateProps {
+  children: React.ReactNode;
+  /** Optional caller-provided Supabase client (required for non-Next apps such as Vite). */
+  supabaseClient?: AuthGateSupabaseClient;
+}
 
 function isTrustedRedirectHost(rawHost: string): boolean {
   if (!rawHost || typeof rawHost !== 'string') return false;
@@ -84,7 +97,8 @@ function getSafeRedirectUrlFromSearch(session?: any): string | null {
   return null;
 }
 
-export const LoginForm = () => {
+export const LoginForm = ({ supabaseClient }: LoginFormProps = {}) => {
+  const client = supabaseClient ?? defaultSupabase;
   const [authMode, setAuthMode] = useState<'password' | 'code' | 'request'>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -100,7 +114,15 @@ export const LoginForm = () => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    const { data: authData, error } = await supabase.auth.signInWithPassword({ email, password });
+    let authResult;
+    try {
+      authResult = await client.auth.signInWithPassword({ email, password });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to initialize auth client.');
+      setSubmitting(false);
+      return;
+    }
+    const { data: authData, error } = authResult;
     if (error) {
       setError(error.message);
       setSubmitting(false);
@@ -357,7 +379,8 @@ export const LoginForm = () => {
   );
 };
 
-export const AuthGate = ({ children }: { children: React.ReactNode }) => {
+export const AuthGate = ({ children, supabaseClient }: AuthGateProps) => {
+  const client = supabaseClient ?? defaultSupabase;
   const [session, setSession] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -365,7 +388,7 @@ export const AuthGate = ({ children }: { children: React.ReactNode }) => {
 
   const fetchProfile = async (userId: string) => {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await client
         .from('profiles')
         .select('*')
         .eq('id', userId)
@@ -383,6 +406,7 @@ export const AuthGate = ({ children }: { children: React.ReactNode }) => {
   };
 
   useEffect(() => {
+    let subscription: { unsubscribe: () => void } | null = null;
     const timeout = setTimeout(() => {
       setLoading((prev) => {
         if (prev) setAuthError('Session init timed out. Check Supabase env vars.');
@@ -390,9 +414,30 @@ export const AuthGate = ({ children }: { children: React.ReactNode }) => {
       });
     }, 8000);
 
-    supabase.auth.getSession()
-      .then(({ data: { session } }) => {
-        clearTimeout(timeout);
+    try {
+      client.auth.getSession()
+        .then(({ data: { session } }) => {
+          clearTimeout(timeout);
+          setSession(session);
+          if (session?.user) {
+            const targetUrl = getSafeRedirectUrlFromSearch(session);
+            if (targetUrl) {
+              window.location.href = targetUrl;
+              return;
+            }
+            fetchProfile(session.user.id);
+          } else {
+            setLoading(false);
+          }
+        })
+        .catch((err: unknown) => {
+          clearTimeout(timeout);
+          console.error('[AuthGate] getSession failed:', err);
+          setAuthError(err instanceof Error ? err.message : 'Failed to initialize session');
+          setLoading(false);
+        });
+
+      const listener = client.auth.onAuthStateChange((event, session) => {
         setSession(session);
         if (session?.user) {
           const targetUrl = getSafeRedirectUrlFromSearch(session);
@@ -400,41 +445,32 @@ export const AuthGate = ({ children }: { children: React.ReactNode }) => {
             window.location.href = targetUrl;
             return;
           }
+          if (event === 'SIGNED_IN') {
+            setLoading(true);
+          }
           fetchProfile(session.user.id);
         } else {
+          setProfile(null);
           setLoading(false);
         }
-      })
-      .catch((err: unknown) => {
-        clearTimeout(timeout);
-        console.error('[AuthGate] getSession failed:', err);
-        setAuthError(err instanceof Error ? err.message : 'Failed to initialize session');
-        setLoading(false);
       });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      setSession(session);
-      if (session?.user) {
-        const targetUrl = getSafeRedirectUrlFromSearch(session);
-        if (targetUrl) {
-          window.location.href = targetUrl;
-          return;
-        }
-        if (event === 'SIGNED_IN') {
-          setLoading(true);
-        }
-        fetchProfile(session.user.id);
-      } else {
-        setProfile(null);
-        setLoading(false);
-      }
-    });
+      subscription = listener.data.subscription;
+    } catch (err: unknown) {
+      clearTimeout(timeout);
+      console.error('[AuthGate] auth client init failed:', err);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to initialize Supabase client. Pass supabaseClient prop in non-Next environments.'
+      );
+      setLoading(false);
+    }
 
     return () => {
       clearTimeout(timeout);
-      subscription.unsubscribe();
+      subscription?.unsubscribe();
     };
-  }, []);
+  }, [client]);
 
   if (authError) return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100%', background: '#111111', color: 'white', fontFamily: 'sans-serif' }}>
@@ -452,7 +488,7 @@ export const AuthGate = ({ children }: { children: React.ReactNode }) => {
   );
 
   if (!session) {
-    return <LoginForm />;
+    return <LoginForm supabaseClient={client} />;
   }
 
   // Allow 'pending_invite' users to view the dashboard (guest mode)

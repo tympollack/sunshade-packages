@@ -21,6 +21,18 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./web": {
+      "types": "./src/web.ts",
+      "default": "./src/web.ts"
+    },
+    "./native": {
+      "types": "./src/native.ts",
+      "default": "./src/native.ts"
+    },
+    "./modal-manager": {
+      "types": "./src/components/Modal/modalManager.ts",
+      "default": "./src/components/Modal/modalManager.ts"
+    },
     "./tokens": {
       "types": "./src/tokens/index.ts",
       "default": "./src/tokens/index.ts"
