@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import type { AuditOptions, ViewportSpec } from './types';
-import { runAudit, formatAuditReport } from './runner';
+import { runAudit, formatAuditReport, normalizeRouteKey } from './runner';
 
 export const DEFAULT_VIEWPORTS = 'mobile:375x667,desktop:1280x800';
 
@@ -31,6 +31,62 @@ export function parseViewports(raw: string): ViewportSpec[] {
   return specs;
 }
 
+export function parseRouteList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => (r.startsWith('/') || r.startsWith('http://') || r.startsWith('https://') ? r : `/${r}`));
+}
+
+function parseExpectSelectorEntry(entry: string, knownRoutes: string[]): [string, string] {
+  const candidates: Array<{ prefix: string; canonicalRoute: string }> = [];
+  for (const route of knownRoutes) {
+    candidates.push({ prefix: route, canonicalRoute: route });
+    const normalized = normalizeRouteKey(route);
+    if (normalized !== route) {
+      candidates.push({ prefix: normalized, canonicalRoute: route });
+    }
+    if (route.startsWith('/') && !route.startsWith('http://') && !route.startsWith('https://')) {
+      const withoutSlash = route.slice(1);
+      if (withoutSlash) {
+        candidates.push({ prefix: withoutSlash, canonicalRoute: route });
+      }
+    }
+  }
+  // Prefer the longest matching route prefix so `/search?q=tea` beats `/search`.
+  candidates.sort((a, b) => b.prefix.length - a.prefix.length);
+
+  for (const { prefix, canonicalRoute } of candidates) {
+    if (entry.startsWith(`${prefix}=`)) {
+      const selector = entry.slice(prefix.length + 1).trim();
+      if (!selector) {
+        throw new Error(
+          `Invalid --expect-selector entry "${entry}". Both route and selector are required.`
+        );
+      }
+      return [canonicalRoute, selector];
+    }
+  }
+
+  throw new Error(
+    `Invalid --expect-selector entry "${entry}". Expected FORMAT ROUTE=CSS_SELECTOR where ROUTE matches a configured --routes entry.`
+  );
+}
+
+function parseHeaderEntry(entry: string): [string, string] {
+  const colonIndex = entry.indexOf(':');
+  if (colonIndex <= 0) {
+    throw new Error(`Invalid --header entry. Expected format "Header-Name: Value".`);
+  }
+  const name = entry.slice(0, colonIndex).trim();
+  const value = entry.slice(colonIndex + 1).trim();
+  if (!name) {
+    throw new Error(`Invalid --header entry. Header name must not be empty.`);
+  }
+  return [name, value];
+}
+
 export function parseCliArgs(
   argv: string[],
   env: Record<string, string | undefined> = process.env
@@ -41,7 +97,24 @@ export function parseCliArgs(
   let json = env.SUNSHADE_AUDIT_JSON === '1' || env.SUNSHADE_AUDIT_JSON === 'true';
   let timeoutMs = env.SUNSHADE_AUDIT_TIMEOUT ? Number(env.SUNSHADE_AUDIT_TIMEOUT) : 15000;
   let executablePath = env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  let storageState = env.SUNSHADE_AUDIT_STORAGE_STATE || undefined;
+  let authRoutesRaw = env.SUNSHADE_AUDIT_AUTH_ROUTES || '';
+  let publicRoutesRaw = env.SUNSHADE_AUDIT_PUBLIC_ROUTES || '';
+  let assertNoRedirect =
+    env.SUNSHADE_AUDIT_ASSERT_NO_REDIRECT === '1' ||
+    env.SUNSHADE_AUDIT_ASSERT_NO_REDIRECT === 'true';
+  const rawSelectorEntries: string[] = [];
+  const waitForSelectors: Record<string, string> = {};
+  const extraHTTPHeaders: Record<string, string> = {};
   let help = false;
+
+  if (env.SUNSHADE_AUDIT_EXPECT_SELECTORS) {
+    for (const entry of env.SUNSHADE_AUDIT_EXPECT_SELECTORS.split(';')) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      rawSelectorEntries.push(trimmed);
+    }
+  }
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -49,6 +122,8 @@ export function parseCliArgs(
       help = true;
     } else if (arg === '--json') {
       json = true;
+    } else if (arg === '--assert-no-redirect') {
+      assertNoRedirect = true;
     } else if (arg.startsWith('--url=')) {
       url = arg.slice('--url='.length);
     } else if (arg === '--url' && argv[i + 1]) {
@@ -69,18 +144,44 @@ export function parseCliArgs(
       executablePath = arg.slice('--executable-path='.length);
     } else if (arg === '--executable-path' && argv[i + 1]) {
       executablePath = argv[++i];
+    } else if (arg.startsWith('--storage-state=')) {
+      storageState = arg.slice('--storage-state='.length) || undefined;
+    } else if (arg === '--storage-state' && argv[i + 1]) {
+      storageState = argv[++i];
+    } else if (arg.startsWith('--auth-routes=')) {
+      authRoutesRaw = arg.slice('--auth-routes='.length);
+    } else if (arg === '--auth-routes' && argv[i + 1]) {
+      authRoutesRaw = argv[++i];
+    } else if (arg.startsWith('--public-routes=')) {
+      publicRoutesRaw = arg.slice('--public-routes='.length);
+    } else if (arg === '--public-routes' && argv[i + 1]) {
+      publicRoutesRaw = argv[++i];
+    } else if (arg.startsWith('--expect-selector=')) {
+      rawSelectorEntries.push(arg.slice('--expect-selector='.length));
+    } else if (arg === '--expect-selector' && argv[i + 1]) {
+      rawSelectorEntries.push(argv[++i]);
+    } else if (arg.startsWith('--header=')) {
+      const [name, value] = parseHeaderEntry(arg.slice('--header='.length));
+      extraHTTPHeaders[name] = value;
+    } else if (arg === '--header' && argv[i + 1]) {
+      const [name, value] = parseHeaderEntry(argv[++i]);
+      extraHTTPHeaders[name] = value;
     }
   }
 
-  const routes = routesRaw
-    .split(',')
-    .map((r) => r.trim())
-    .filter(Boolean)
-    .map((r) => (r.startsWith('/') || r.startsWith('http') ? r : `/${r}`));
+  const routes = parseRouteList(routesRaw);
 
   if (routes.length === 0) {
     throw new Error('At least one route must be specified (e.g. / or /,/dashboard).');
   }
+
+  for (const entry of rawSelectorEntries) {
+    const [route, selector] = parseExpectSelectorEntry(entry, routes);
+    waitForSelectors[route] = selector;
+  }
+
+  const authRoutes = authRoutesRaw ? parseRouteList(authRoutesRaw) : undefined;
+  const publicRoutes = publicRoutesRaw ? parseRouteList(publicRoutesRaw) : undefined;
 
   return {
     url: url.replace(/\/+$/, ''),
@@ -89,6 +190,12 @@ export function parseCliArgs(
     json,
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000,
     executablePath,
+    storageState,
+    authRoutes: authRoutes && authRoutes.length > 0 ? authRoutes : undefined,
+    publicRoutes: publicRoutes && publicRoutes.length > 0 ? publicRoutes : undefined,
+    assertNoRedirect: assertNoRedirect || undefined,
+    waitForSelectors: Object.keys(waitForSelectors).length > 0 ? waitForSelectors : undefined,
+    extraHTTPHeaders: Object.keys(extraHTTPHeaders).length > 0 ? extraHTTPHeaders : undefined,
     help,
   };
 }
@@ -100,13 +207,19 @@ Usage:
   sunshade-ui-audit [options]
 
 Options:
-  --url <url>               Base URL to audit (default: http://localhost:3000, env: SUNSHADE_AUDIT_URL)
-  --routes <r1,r2>          Comma-separated routes (default: /, env: SUNSHADE_AUDIT_ROUTES)
-  --viewports <specs>       Viewport list (default: ${DEFAULT_VIEWPORTS}, env: SUNSHADE_AUDIT_VIEWPORTS)
-  --timeout <ms>            Navigation timeout in ms (default: 15000)
-  --executable-path <path>  Optional Chromium executable path (env: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
-  --json                    Emit structured JSON audit report
-  -h, --help                Show help message`);
+  --url <url>                 Base URL to audit (default: http://localhost:3000, env: SUNSHADE_AUDIT_URL)
+  --routes <r1,r2>            Comma-separated routes (default: /, env: SUNSHADE_AUDIT_ROUTES)
+  --viewports <specs>         Viewport list (default: ${DEFAULT_VIEWPORTS}, env: SUNSHADE_AUDIT_VIEWPORTS)
+  --storage-state <path>      Playwright storageState JSON for authenticated contexts (env: SUNSHADE_AUDIT_STORAGE_STATE)
+  --auth-routes <r1,r2>       Comma-separated routes requiring auth context (env: SUNSHADE_AUDIT_AUTH_ROUTES)
+  --public-routes <r1,r2>     Comma-separated routes forced unauthenticated (env: SUNSHADE_AUDIT_PUBLIC_ROUTES)
+  --assert-no-redirect        Fail if any route redirects to a different origin/path (env: SUNSHADE_AUDIT_ASSERT_NO_REDIRECT)
+  --expect-selector <r=sel>   Repeatable route landmark selector check (env: SUNSHADE_AUDIT_EXPECT_SELECTORS, ';'-separated)
+  --header <Name: Value>      Repeatable HTTP header applied only to authenticated contexts
+  --timeout <ms>              Navigation timeout in ms (default: 15000)
+  --executable-path <path>    Optional Chromium executable path (env: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
+  --json                      Emit structured JSON audit report
+  -h, --help                  Show help message`);
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {

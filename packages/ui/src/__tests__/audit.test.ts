@@ -37,6 +37,10 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     <main>
       <h1>Dashboard</h1>
       <p>Clean, high-contrast prose paragraph well below 760px width threshold.</p>
+      <div style="overflow: hidden; height: 24px;" role="status" aria-busy="true">
+        <span class="sr-only" data-testid="sr-only-v3" style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;">Loading...</span>
+        <span class="sr-only" data-testid="sr-only-v4" style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;">Loading more content for screen readers...</span>
+      </div>
       <img src="/deferred-offscreen.png" loading="lazy" alt="Deferred asset" width="60" height="60" style="display: block; margin-top: 2400px;" />
     </main>
     <aside aria-label="Inspector" style="display: none;">Hidden desktop inspector</aside>
@@ -76,6 +80,12 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       <div class="overflow-box" data-testid="wide-box">Overflowing content</div>
       <div class="clipped-scroll" data-testid="clipped-box">
         <div style="height: 180px;">Clipped tall inner content</div>
+      </div>
+      <div class="clipped-scroll sr-only" data-testid="fake-sr-only-clipped" style="position: relative; width: 200px; height: 40px; overflow-y: hidden;">
+        <div style="height: 180px;">Visibly clipped despite sr-only class</div>
+      </div>
+      <div style="position: relative; height: 24px;">
+        <span data-testid="collapsed-abs-clipped" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Collapsed without clip marker</span>
       </div>
       <p class="wide-prose" data-testid="wide-prose">
         Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam.
@@ -126,12 +136,66 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(() => parseViewports('')).toThrow();
     expect(() => parseCliArgs(['--viewports='], {})).toThrow();
     expect(() => parseCliArgs(['--routes='], {})).toThrow();
+
+    const authParsed = parseCliArgs(
+      [
+        '--url',
+        'http://localhost:3000',
+        '--routes',
+        '/login,/groups',
+        '--auth-routes',
+        'groups',
+        '--public-routes',
+        '/login',
+        '--storage-state',
+        '.auth/user.json',
+        '--assert-no-redirect',
+        '--expect-selector',
+        '/groups=[data-testid="groups-shell"]',
+        '--header',
+        'X-Audit-Token: secret-value',
+      ],
+      {}
+    );
+    expect(authParsed.storageState).toBe('.auth/user.json');
+    expect(authParsed.authRoutes).toEqual(['/groups']);
+    expect(authParsed.publicRoutes).toEqual(['/login']);
+    expect(authParsed.assertNoRedirect).toBe(true);
+    expect(authParsed.waitForSelectors).toEqual({ '/groups': '[data-testid="groups-shell"]' });
+    expect(authParsed.extraHTTPHeaders).toEqual({ 'X-Audit-Token': 'secret-value' });
+
+    const envParsed = parseCliArgs([], {
+      SUNSHADE_AUDIT_ROUTES: '/login,/groups',
+      SUNSHADE_AUDIT_STORAGE_STATE: '.auth/env.json',
+      SUNSHADE_AUDIT_AUTH_ROUTES: '/groups',
+      SUNSHADE_AUDIT_PUBLIC_ROUTES: '/login',
+      SUNSHADE_AUDIT_ASSERT_NO_REDIRECT: 'true',
+      SUNSHADE_AUDIT_EXPECT_SELECTORS: '/groups=[data-testid="groups-shell"];/login=[data-testid="login-heading"]',
+    });
+    expect(envParsed.storageState).toBe('.auth/env.json');
+    expect(envParsed.authRoutes).toEqual(['/groups']);
+    expect(envParsed.publicRoutes).toEqual(['/login']);
+    expect(envParsed.assertNoRedirect).toBe(true);
+    expect(envParsed.waitForSelectors).toEqual({
+      '/groups': '[data-testid="groups-shell"]',
+      '/login': '[data-testid="login-heading"]',
+    });
+
+    expect(() => parseCliArgs(['--expect-selector', '/groups'], {})).toThrow();
+    expect(() => parseCliArgs(['--routes', '/groups', '--expect-selector', '/unknown=#x'], {})).toThrow();
+    expect(() => parseCliArgs(['--header', 'MalformedHeader'], {})).toThrow();
+
+    const queryParsed = parseCliArgs(
+      ['--routes', '/search?q=tea,/other', '--expect-selector', '/search?q=tea=[data-testid="search-results"]'],
+      {}
+    );
+    expect(queryParsed.waitForSelectors).toEqual({
+      '/search?q=tea': '[data-testid="search-results"]',
+    });
   });
 
   it('rejects empty viewport/route lists in runAudit and sanitizes control chars in report output', async () => {
-    await expect(
-      runAudit({ url: baseUrl, routes: ['/clean'], viewports: [] })
-    ).rejects.toThrow();
+    await expect(runAudit({ url: baseUrl, routes: ['/clean'], viewports: [] })).rejects.toThrow();
     await expect(
       runAudit({ url: baseUrl, routes: [], viewports: parseViewports('desktop:1280x800') })
     ).rejects.toThrow();
@@ -182,9 +246,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(report.passed).toBe(false);
     expect(report.totalViolations).toBeGreaterThan(0);
 
-    const allViolations = defectiveResults.flatMap((r) => r.violations);
-    const categories = new Set(allViolations.map((v) => v.category));
-
+    const categories = new Set(defectiveResults.flatMap((r) => r.violations).map((v) => v.category));
     expect(categories.has('axe-contrast-a11y')).toBe(true);
     expect(categories.has('horizontal-overflow')).toBe(true);
     expect(categories.has('clipped-control')).toBe(true);
@@ -202,6 +264,10 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(formatted).toContain('[data-testid="wrapped-badge"]');
     expect(formatted).toContain('[data-testid="ancestor-clipped-btn"]');
     expect(formatted).toContain('[data-testid="clipped-box"]');
+    expect(formatted).toContain('[data-testid="fake-sr-only-clipped"]');
+    expect(formatted).toContain('[data-testid="collapsed-abs-clipped"]');
+    expect(formatted).not.toContain('[data-testid="sr-only-v3"]');
+    expect(formatted).not.toContain('[data-testid="sr-only-v4"]');
     expect(formatted).toContain('[data-testid="broken-img"]');
   }, 60000);
 
@@ -218,8 +284,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       'desktop:1280x800',
       '--json',
     ]);
-    const passJson = JSON.parse(passRes.stdout);
-    expect(passJson.passed).toBe(true);
+    expect(JSON.parse(passRes.stdout).passed).toBe(true);
 
     let failCode = 0;
     try {
