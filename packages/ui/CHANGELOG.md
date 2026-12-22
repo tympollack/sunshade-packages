@@ -1,5 +1,15 @@
 # @digitalcanopy/ui
 
+## 0.7.0
+
+### Minor Changes
+
+- 14a3604: Add authenticated session isolation (`storageState`, `extraHTTPHeaders`, `authRoutes`, `publicRoutes`) and route-identity validation (`assertNoRedirect`, `expectedPath`, `waitForSelector` / `--expect-selector`) to `sunshade-ui-audit` and `@digitalcanopy/ui/audit`, including client-side redirect detection after hydration.
+
+### Patch Changes
+
+- 36f4a30: Exclude intentional visually hidden (`sr-only` / `clip: rect(0, 0, 0, 0)` / `clip-path: inset(50%)` 1×1px positioned) accessibility elements from `clipped-scroll-container` findings in `sunshade-ui-audit` while preserving detection of genuinely clipped containers.
+
 ## 0.6.0
 
 ### Minor Changes
