@@ -41,11 +41,26 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
   let validStorageStatePath = '';
   let invalidJsonStatePath = '';
   let seenPublicHeaders: string[] = [];
+  let seenThirdPartyHeaders: string[] = [];
+  let guest200Hits = 0;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunshade-ui-audit-test-'));
 
-    otherOriginServer = http.createServer((_req, res) => {
+    otherOriginServer = http.createServer((req, res) => {
+      if (typeof req.headers['x-audit-token'] === 'string') {
+        seenThirdPartyHeaders.push(req.headers['x-audit-token']);
+      }
+      if (req.url === '/pixel.png') {
+        // 1x1 transparent PNG
+        const png = Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+          'base64'
+        );
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        res.end(png);
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(CLEAN_PAGE('External SSO', '<h1>External SSO</h1>'));
     });
@@ -130,7 +145,31 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
           return;
         }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(CLEAN_PAGE('Header Auth', '<div data-testid="header-shell"><h1>Header Protected</h1></div>'));
+        res.end(
+          CLEAN_PAGE(
+            'Header Auth',
+            `<div data-testid="header-shell"><h1>Header Protected</h1><img src="${otherOriginUrl}/pixel.png" alt="Third-party pixel" width="10" height="10" /></div>`
+          )
+        );
+        return;
+      }
+
+      if (req.url === '/guest-200') {
+        guest200Hits++;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(CLEAN_PAGE('Guest View', '<h1>Guest Dashboard</h1><p>Accessible guest view returning 200.</p>'));
+        return;
+      }
+
+      if (req.url === '/account?tab=orders') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(CLEAN_PAGE('Orders', '<div id="orders"><h1>Orders</h1></div>'));
+        return;
+      }
+
+      if (req.url === '/account?tab=profile') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(CLEAN_PAGE('Profile', '<div id="profile"><h1>Profile</h1></div>'));
         return;
       }
 
@@ -308,7 +347,21 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     });
 
     expect(() => parseCliArgs(['--expect-selector', '/groups'], {})).toThrow();
+    expect(() => parseCliArgs(['--routes', '/groups', '--expect-selector', '/unknown=#x'], {})).toThrow();
     expect(() => parseCliArgs(['--header', 'MalformedHeader'], {})).toThrow();
+
+    const queryParsed = parseCliArgs(
+      [
+        '--routes',
+        '/search?q=tea,/other',
+        '--expect-selector',
+        '/search?q=tea=[data-testid="search-results"]',
+      ],
+      {}
+    );
+    expect(queryParsed.waitForSelectors).toEqual({
+      '/search?q=tea': '[data-testid="search-results"]',
+    });
   });
 
   it('rejects empty viewport/route lists in runAudit and sanitizes control chars in report output', async () => {
@@ -442,18 +495,34 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
   });
 
   it('fails redirected protected routes and validates authenticated sessions with isolated contexts', async () => {
-    // 1. Unauthenticated access to /groups redirects to /login and MUST fail route identity
+    // 1. Explicitly authenticated route with NO credentials fails without visiting the guest 200 view
+    guest200Hits = 0;
     const unauthReport = await runAudit({
       url: baseUrl,
-      routes: [{ path: '/groups', auth: true, waitForSelector: '[data-testid="groups-shell"]' }],
+      routes: [
+        { path: '/groups', auth: true, waitForSelector: '[data-testid="groups-shell"]' },
+        { path: '/guest-200', auth: true },
+      ],
       viewports: parseViewports('mobile:375x667'),
     });
     expect(unauthReport.passed).toBe(false);
-    expect(unauthReport.results[0].error).toMatch(/Route identity check failed for \/groups/i);
-    expect(unauthReport.results[0].finalUrl).toContain('/login');
+    expect(unauthReport.results[0].error).toMatch(/requires storageState or extraHTTPHeaders/i);
+    expect(unauthReport.results[1].error).toMatch(/requires storageState or extraHTTPHeaders/i);
+    expect(guest200Hits).toBe(0);
+
+    // 1b. Non-auth route with assertNoRedirect still detects server-side 302 to /login
+    const redirectReport = await runAudit({
+      url: baseUrl,
+      routes: [{ path: '/groups', assertNoRedirect: true }],
+      viewports: parseViewports('mobile:375x667'),
+    });
+    expect(redirectReport.passed).toBe(false);
+    expect(redirectReport.results[0].error).toMatch(/Route identity check failed for \/groups/i);
+    expect(redirectReport.results[0].finalUrl).toContain('/login');
 
     // 2. Mixed public + authenticated routes in one pass use isolated contexts
     seenPublicHeaders = [];
+    seenThirdPartyHeaders = [];
     const mixedReport = await runAudit({
       url: baseUrl,
       routes: [
@@ -470,8 +539,9 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(mixedReport.results[0].authenticated).toBe(false);
     expect(mixedReport.results[1].authenticated).toBe(true);
     expect(mixedReport.results[2].authenticated).toBe(true);
-    // Ensure auth headers were NEVER leaked to the unauthenticated /login context
+    // Ensure auth headers were NEVER leaked to the unauthenticated /login context OR third-party origins
     expect(seenPublicHeaders).toHaveLength(0);
+    expect(seenThirdPartyHeaders).toHaveLength(0);
 
     const formatted = formatAuditReport(mixedReport);
     expect(formatted).toContain('/groups [auth]');
@@ -495,6 +565,37 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(report.results[1].error).toMatch(/Route identity check failed for \/cross-origin-redirect/i);
     expect(report.results[1].finalUrl).toBe(`${otherOriginUrl}/login`);
     expect(report.results[2].error).toMatch(/landmark selector/i);
+
+    // Expected client-side redirect waits for destination and passes when reached
+    const expectedRedirectReport = await runAudit({
+      url: baseUrl,
+      routes: [
+        {
+          path: '/client-redirect',
+          expectedPath: '/login',
+          waitForSelector: '[data-testid="login-heading"]',
+        },
+      ],
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2000,
+    });
+    expect(expectedRedirectReport.passed).toBe(true);
+    expect(expectedRedirectReport.results[0].finalUrl).toContain('/login');
+
+    // Absolute URL variants differing only by query keep distinct landmark selectors
+    const ordersUrl = `${baseUrl}/account?tab=orders`;
+    const profileUrl = `${baseUrl}/account?tab=profile`;
+    const queryVariantsReport = await runAudit({
+      url: baseUrl,
+      routes: [ordersUrl, profileUrl],
+      waitForSelectors: {
+        [ordersUrl]: '#orders',
+        [profileUrl]: '#profile',
+      },
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2000,
+    });
+    expect(queryVariantsReport.passed).toBe(true);
   }, 60000);
 
   it('runs compiled CLI with --storage-state, --auth-routes, --public-routes, and --expect-selector', async () => {

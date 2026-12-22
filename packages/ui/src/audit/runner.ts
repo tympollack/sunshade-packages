@@ -49,13 +49,24 @@ function normalizeRouteKey(route: string): string {
     try {
       const parsed = new URL(trimmed);
       const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-      return `${parsed.origin}${pathname}`;
+      return `${parsed.origin}${pathname}${parsed.search}`;
     } catch {
       return trimmed;
     }
   }
   const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return withSlash.replace(/\/+$/, '') || '/';
+  const queryIndex = withSlash.indexOf('?');
+  const hashIndex = withSlash.indexOf('#');
+  let splitIndex = -1;
+  if (queryIndex !== -1 && hashIndex !== -1) {
+    splitIndex = Math.min(queryIndex, hashIndex);
+  } else {
+    splitIndex = queryIndex !== -1 ? queryIndex : hashIndex;
+  }
+  const rawPathname = splitIndex !== -1 ? withSlash.slice(0, splitIndex) : withSlash;
+  const suffix = splitIndex !== -1 ? withSlash.slice(splitIndex) : '';
+  const pathname = rawPathname.replace(/\/+$/, '') || '/';
+  return `${pathname}${suffix}`;
 }
 
 function normalizePathname(rawPathname: string): string {
@@ -128,6 +139,7 @@ function loadStorageState(
 interface ResolvedRoute {
   route: string;
   useAuthContext: boolean;
+  missingAuthCredentials: boolean;
   validation: RouteValidationOptions;
 }
 
@@ -144,24 +156,31 @@ function resolveRoute(
   const key = normalizeRouteKey(route);
 
   let wantsAuth: boolean;
+  let explicitAuth: boolean;
   if (spec.auth !== undefined) {
     wantsAuth = spec.auth;
+    explicitAuth = spec.auth;
   } else if (publicSet.has(key)) {
     wantsAuth = false;
+    explicitAuth = false;
   } else if (authSet.size > 0) {
     wantsAuth = authSet.has(key);
+    explicitAuth = wantsAuth;
   } else {
     wantsAuth = hasAuthConfig;
+    explicitAuth = false;
   }
 
+  const missingAuthCredentials = explicitAuth && !hasAuthConfig;
   const useAuthContext = wantsAuth && hasAuthConfig;
   const assertNoRedirect =
     spec.assertNoRedirect ?? Boolean(options.assertNoRedirect || wantsAuth || spec.expectedPath);
-  const waitForSelector = spec.waitForSelector ?? selectorMap.get(key) ?? options.waitForSelectors?.[route];
+  const waitForSelector = spec.waitForSelector ?? options.waitForSelectors?.[route] ?? selectorMap.get(key);
 
   return {
     route,
     useAuthContext,
+    missingAuthCredentials,
     validation: {
       assertNoRedirect,
       expectedPath: spec.expectedPath,
@@ -169,6 +188,23 @@ function resolveRoute(
       authenticated: useAuthContext,
     },
   };
+}
+
+function mergeRequestHeaders(
+  baseHeaders: Record<string, string>,
+  extraHeaders: Record<string, string>
+): Record<string, string> {
+  const lowerExtraKeys = new Set(Object.keys(extraHeaders).map((k) => k.toLowerCase()));
+  const merged: Record<string, string> = {};
+  for (const [k, v] of Object.entries(baseHeaders)) {
+    if (!lowerExtraKeys.has(k.toLowerCase())) {
+      merged[k] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    merged[k] = v;
+  }
+  return merged;
 }
 
 export async function runPageAuditChecks(
@@ -205,12 +241,34 @@ export async function runPageAuditChecks(
       };
     }
 
-    const redirectError = validateRouteIdentity(route, targetUrl, initialFinalUrl, validation);
+    let redirectError = validateRouteIdentity(route, targetUrl, initialFinalUrl, validation);
+    if (redirectError && validation?.expectedPath) {
+      let expectedUrl: URL | null = null;
+      try {
+        const base = new URL(targetUrl);
+        expectedUrl = new URL(validation.expectedPath, base.origin);
+      } catch {
+        expectedUrl = null;
+      }
+      if (expectedUrl) {
+        try {
+          await page.waitForURL(
+            (candidate) =>
+              candidate.origin === expectedUrl!.origin &&
+              normalizePathname(candidate.pathname) === normalizePathname(expectedUrl!.pathname),
+            { timeout: timeoutMs }
+          );
+          redirectError = validateRouteIdentity(route, targetUrl, page.url(), validation);
+        } catch {
+          redirectError = validateRouteIdentity(route, targetUrl, page.url(), validation);
+        }
+      }
+    }
     if (redirectError) {
       return {
         route,
         url: targetUrl,
-        finalUrl: initialFinalUrl,
+        finalUrl: page.url(),
         authenticated: validation?.authenticated,
         viewport,
         passed: false,
@@ -357,6 +415,21 @@ export async function runAudit(options: AuditOptions): Promise<AuditReport> {
 
       try {
         for (const item of resolvedRoutes) {
+          const targetUrl = buildTargetUrl(options.url, item.route);
+          if (item.missingAuthCredentials) {
+            results.push({
+              route: item.route,
+              url: targetUrl,
+              authenticated: false,
+              viewport,
+              passed: false,
+              durationMs: 0,
+              violations: [],
+              error: `Authenticated route "${item.route}" requires storageState or extraHTTPHeaders, but no authentication credentials were configured.`,
+            });
+            continue;
+          }
+
           let page: Page;
           if (item.useAuthContext) {
             if (!authContext) {
@@ -365,8 +438,35 @@ export async function runAudit(options: AuditOptions): Promise<AuditReport> {
                 isMobile,
                 hasTouch: isMobile,
                 ...(resolvedStorageState ? { storageState: resolvedStorageState } : {}),
-                ...(hasHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
               });
+              if (hasHeaders && options.extraHTTPHeaders) {
+                const allowedOrigins = new Set<string>([new URL(options.url).origin]);
+                for (const candidate of resolvedRoutes) {
+                  if (
+                    candidate.useAuthContext &&
+                    (candidate.route.startsWith('http://') || candidate.route.startsWith('https://'))
+                  ) {
+                    allowedOrigins.add(new URL(candidate.route).origin);
+                  }
+                }
+                const extraHeaders = options.extraHTTPHeaders;
+                await authContext.route('**/*', async (intercepted) => {
+                  const reqUrl = intercepted.request().url();
+                  let isAllowedOrigin = false;
+                  try {
+                    isAllowedOrigin = allowedOrigins.has(new URL(reqUrl).origin);
+                  } catch {
+                    isAllowedOrigin = false;
+                  }
+                  if (isAllowedOrigin) {
+                    await intercepted.continue({
+                      headers: mergeRequestHeaders(intercepted.request().headers(), extraHeaders),
+                    });
+                  } else {
+                    await intercepted.continue();
+                  }
+                });
+              }
               authPage = await authContext.newPage();
             }
             page = authPage!;
@@ -382,7 +482,6 @@ export async function runAudit(options: AuditOptions): Promise<AuditReport> {
             page = unauthPage!;
           }
 
-          const targetUrl = buildTargetUrl(options.url, item.route);
           const result = await runPageAuditChecks(
             page,
             viewport,

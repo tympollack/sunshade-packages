@@ -39,25 +39,65 @@ export function parseRouteList(raw: string): string[] {
     .map((r) => (r.startsWith('/') || r.startsWith('http://') || r.startsWith('https://') ? r : `/${r}`));
 }
 
-function parseExpectSelectorEntry(entry: string): [string, string] {
-  const eqIndex = entry.indexOf('=');
-  if (eqIndex <= 0) {
-    throw new Error(
-      `Invalid --expect-selector entry "${entry}". Expected format ROUTE=CSS_SELECTOR (e.g. /groups=[data-testid="groups-shell"]).`
-    );
+function normalizeRouteKeyForMatch(route: string): string {
+  const trimmed = route.trim();
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+      return `${parsed.origin}${pathname}${parsed.search}`;
+    } catch {
+      return trimmed;
+    }
   }
-  const rawRoute = entry.slice(0, eqIndex).trim();
-  const selector = entry.slice(eqIndex + 1).trim();
-  if (!rawRoute || !selector) {
-    throw new Error(
-      `Invalid --expect-selector entry "${entry}". Both route and selector are required.`
-    );
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const queryIndex = withSlash.indexOf('?');
+  const hashIndex = withSlash.indexOf('#');
+  let splitIndex = -1;
+  if (queryIndex !== -1 && hashIndex !== -1) {
+    splitIndex = Math.min(queryIndex, hashIndex);
+  } else {
+    splitIndex = queryIndex !== -1 ? queryIndex : hashIndex;
   }
-  const route =
-    rawRoute.startsWith('/') || rawRoute.startsWith('http://') || rawRoute.startsWith('https://')
-      ? rawRoute
-      : `/${rawRoute}`;
-  return [route, selector];
+  const rawPathname = splitIndex !== -1 ? withSlash.slice(0, splitIndex) : withSlash;
+  const suffix = splitIndex !== -1 ? withSlash.slice(splitIndex) : '';
+  const pathname = rawPathname.replace(/\/+$/, '') || '/';
+  return `${pathname}${suffix}`;
+}
+
+function parseExpectSelectorEntry(entry: string, knownRoutes: string[]): [string, string] {
+  const candidates: Array<{ prefix: string; canonicalRoute: string }> = [];
+  for (const route of knownRoutes) {
+    candidates.push({ prefix: route, canonicalRoute: route });
+    const normalized = normalizeRouteKeyForMatch(route);
+    if (normalized !== route) {
+      candidates.push({ prefix: normalized, canonicalRoute: route });
+    }
+    if (route.startsWith('/') && !route.startsWith('http://') && !route.startsWith('https://')) {
+      const withoutSlash = route.slice(1);
+      if (withoutSlash) {
+        candidates.push({ prefix: withoutSlash, canonicalRoute: route });
+      }
+    }
+  }
+  // Prefer the longest matching route prefix so `/search?q=tea` beats `/search`.
+  candidates.sort((a, b) => b.prefix.length - a.prefix.length);
+
+  for (const { prefix, canonicalRoute } of candidates) {
+    if (entry.startsWith(`${prefix}=`)) {
+      const selector = entry.slice(prefix.length + 1).trim();
+      if (!selector) {
+        throw new Error(
+          `Invalid --expect-selector entry "${entry}". Both route and selector are required.`
+        );
+      }
+      return [canonicalRoute, selector];
+    }
+  }
+
+  throw new Error(
+    `Invalid --expect-selector entry "${entry}". Expected FORMAT ROUTE=CSS_SELECTOR where ROUTE matches a configured --routes entry.`
+  );
 }
 
 function parseHeaderEntry(entry: string): [string, string] {
@@ -89,6 +129,7 @@ export function parseCliArgs(
   let assertNoRedirect =
     env.SUNSHADE_AUDIT_ASSERT_NO_REDIRECT === '1' ||
     env.SUNSHADE_AUDIT_ASSERT_NO_REDIRECT === 'true';
+  const rawSelectorEntries: string[] = [];
   const waitForSelectors: Record<string, string> = {};
   const extraHTTPHeaders: Record<string, string> = {};
   let help = false;
@@ -97,8 +138,7 @@ export function parseCliArgs(
     for (const entry of env.SUNSHADE_AUDIT_EXPECT_SELECTORS.split(';')) {
       const trimmed = entry.trim();
       if (!trimmed) continue;
-      const [route, selector] = parseExpectSelectorEntry(trimmed);
-      waitForSelectors[route] = selector;
+      rawSelectorEntries.push(trimmed);
     }
   }
 
@@ -143,11 +183,9 @@ export function parseCliArgs(
     } else if (arg === '--public-routes' && argv[i + 1]) {
       publicRoutesRaw = argv[++i];
     } else if (arg.startsWith('--expect-selector=')) {
-      const [route, selector] = parseExpectSelectorEntry(arg.slice('--expect-selector='.length));
-      waitForSelectors[route] = selector;
+      rawSelectorEntries.push(arg.slice('--expect-selector='.length));
     } else if (arg === '--expect-selector' && argv[i + 1]) {
-      const [route, selector] = parseExpectSelectorEntry(argv[++i]);
-      waitForSelectors[route] = selector;
+      rawSelectorEntries.push(argv[++i]);
     } else if (arg.startsWith('--header=')) {
       const [name, value] = parseHeaderEntry(arg.slice('--header='.length));
       extraHTTPHeaders[name] = value;
@@ -161,6 +199,11 @@ export function parseCliArgs(
 
   if (routes.length === 0) {
     throw new Error('At least one route must be specified (e.g. / or /,/dashboard).');
+  }
+
+  for (const entry of rawSelectorEntries) {
+    const [route, selector] = parseExpectSelectorEntry(entry, routes);
+    waitForSelectors[route] = selector;
   }
 
   const authRoutes = authRoutesRaw ? parseRouteList(authRoutesRaw) : undefined;
