@@ -42,23 +42,22 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
   let invalidJsonStatePath = '';
   let seenPublicHeaders: string[] = [];
   let seenThirdPartyHeaders: string[] = [];
+  let seenThirdPartyPaths: string[] = [];
   let guest200Hits = 0;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunshade-ui-audit-test-'));
 
     otherOriginServer = http.createServer((req, res) => {
+      if (req.url) {
+        seenThirdPartyPaths.push(req.url);
+      }
       if (typeof req.headers['x-audit-token'] === 'string') {
         seenThirdPartyHeaders.push(req.headers['x-audit-token']);
       }
-      if (req.url === '/pixel.png') {
-        // 1x1 transparent PNG
-        const png = Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-          'base64'
-        );
-        res.writeHead(200, { 'Content-Type': 'image/png' });
-        res.end(png);
+      if (req.url === '/pixel.svg') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+        res.end('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#fff"/></svg>');
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -152,7 +151,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
         res.end(
           CLEAN_PAGE(
             'Header Auth',
-            `<div data-testid="header-shell"><h1>Header Protected</h1><img src="${otherOriginUrl}/pixel.png" alt="Third-party pixel" width="10" height="10" /></div>`
+            `<div data-testid="header-shell"><h1>Header Protected</h1><img src="${otherOriginUrl}/pixel.svg" alt="Third-party pixel" width="10" height="10" /></div>`
           )
         );
         return;
@@ -185,6 +184,57 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
             '<h1>Redirecting</h1><script>setTimeout(() => window.location.replace("/login"), 25);</script>'
           )
         );
+        return;
+      }
+
+      if (req.url === '/client-redirect-404') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(
+          CLEAN_PAGE(
+            'Client Redirect 404',
+            '<h1>Redirecting</h1><script>setTimeout(() => window.location.replace("/missing-dest"), 25);</script>'
+          )
+        );
+        return;
+      }
+
+      if (req.url === '/missing-dest') {
+        res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(CLEAN_PAGE('Not Found', '<h1>Page Not Found</h1><p>Accessible 404 page.</p>'));
+        return;
+      }
+
+      if (req.url === '/late-redirect') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(
+          CLEAN_PAGE(
+            'Late Redirect',
+            '<h1>Workspace</h1><script>setTimeout(() => window.history.replaceState(null, "", "/login"), 300);</script>'
+          )
+        );
+        return;
+      }
+
+      if (req.url === '/hydration-swap') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(
+          CLEAN_PAGE(
+            'Hydration Swap',
+            '<div data-testid="groups-shell"><h1>Groups</h1></div><script>setTimeout(() => { const el = document.querySelector("[data-testid=groups-shell]"); if (el) el.remove(); const p = document.createElement("p"); p.textContent = "Guest fallback"; document.querySelector("main").appendChild(p); }, 50);</script>'
+          )
+        );
+        return;
+      }
+
+      if (req.url === '/hash-app') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(CLEAN_PAGE('Hash App', '<div data-testid="hash-shell"><h1>Hash App</h1></div>'));
+        return;
+      }
+
+      if (req.url === '/header-redirect-off-origin') {
+        res.writeHead(302, { Location: `${otherOriginUrl}/capture` });
+        res.end();
         return;
       }
 
@@ -537,6 +587,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     // 2. Mixed public + authenticated routes in one pass use isolated contexts
     seenPublicHeaders = [];
     seenThirdPartyHeaders = [];
+    seenThirdPartyPaths = [];
     const mixedReport = await runAudit({
       url: baseUrl,
       routes: [
@@ -555,6 +606,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(mixedReport.results[2].authenticated).toBe(true);
     // Ensure auth headers were NEVER leaked to the unauthenticated /login context OR third-party origins
     expect(seenPublicHeaders).toHaveLength(0);
+    expect(seenThirdPartyPaths).toContain('/pixel.svg');
     expect(seenThirdPartyHeaders).toHaveLength(0);
 
     const formatted = formatAuditReport(mixedReport);
@@ -610,6 +662,69 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       timeoutMs: 2000,
     });
     expect(queryVariantsReport.passed).toBe(true);
+  }, 60000);
+
+  it('guards against error-page redirects, late redirects, stale landmarks, hash route collisions, and redirect credential leaks', async () => {
+    // 1. Client-side redirect to expectedPath returning HTTP 404 must fail
+    const redirect404Report = await runAudit({
+      url: baseUrl,
+      routes: [{ path: '/client-redirect-404', expectedPath: '/missing-dest' }],
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2500,
+    });
+    expect(redirect404Report.passed).toBe(false);
+    expect(redirect404Report.results[0].error).toMatch(/HTTP 404/i);
+
+    // 2. Late History API redirect occurring during audit must fail route identity
+    const lateRedirectReport = await runAudit({
+      url: baseUrl,
+      routes: [{ path: '/late-redirect', assertNoRedirect: true }],
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2500,
+    });
+    expect(lateRedirectReport.passed).toBe(false);
+    expect(lateRedirectReport.results[0].error).toMatch(/Route identity check failed for \/late-redirect/i);
+    expect(lateRedirectReport.results[0].finalUrl).toContain('/login');
+
+    // 3. Landmark removed during hydration at the same URL must fail
+    const staleLandmarkReport = await runAudit({
+      url: baseUrl,
+      routes: [{ path: '/hydration-swap', waitForSelector: '[data-testid="groups-shell"]' }],
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2500,
+    });
+    expect(staleLandmarkReport.passed).toBe(false);
+    expect(staleLandmarkReport.results[0].error).toMatch(/landmark selector/i);
+
+    // 4. Absolute hash routes differing only by fragment keep distinct auth settings
+    const hashLoginUrl = `${baseUrl}/hash-app#/login`;
+    const hashGroupsUrl = `${baseUrl}/hash-app#/groups`;
+    const hashReport = await runAudit({
+      url: baseUrl,
+      routes: [hashLoginUrl, hashGroupsUrl],
+      publicRoutes: [hashLoginUrl],
+      authRoutes: [hashGroupsUrl],
+      storageState: validStorageStatePath,
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2500,
+    });
+    expect(hashReport.passed).toBe(true);
+    expect(hashReport.results[0].authenticated).toBe(false);
+    expect(hashReport.results[1].authenticated).toBe(true);
+
+    // 5. Cross-origin 302 redirect on authenticated route must never receive extraHTTPHeaders
+    seenThirdPartyHeaders = [];
+    seenThirdPartyPaths = [];
+    const credRedirectReport = await runAudit({
+      url: baseUrl,
+      routes: [{ path: '/header-redirect-off-origin', auth: true }],
+      extraHTTPHeaders: { 'X-Audit-Token': 'secret-audit-value' },
+      viewports: parseViewports('desktop:1280x800'),
+      timeoutMs: 2500,
+    });
+    expect(credRedirectReport.passed).toBe(false);
+    expect(seenThirdPartyPaths).toContain('/capture');
+    expect(seenThirdPartyHeaders).toHaveLength(0);
   }, 60000);
 
   it('runs compiled CLI with --storage-state, --auth-routes, --public-routes, and --expect-selector', async () => {

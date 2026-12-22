@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import type { AuditOptions, ViewportSpec } from './types';
-import { runAudit, formatAuditReport } from './runner';
+import { runAudit, formatAuditReport, normalizeRouteKey } from './runner';
 
 export const DEFAULT_VIEWPORTS = 'mobile:375x667,desktop:1280x800';
 
@@ -39,37 +39,11 @@ export function parseRouteList(raw: string): string[] {
     .map((r) => (r.startsWith('/') || r.startsWith('http://') || r.startsWith('https://') ? r : `/${r}`));
 }
 
-function normalizeRouteKeyForMatch(route: string): string {
-  const trimmed = route.trim();
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-    try {
-      const parsed = new URL(trimmed);
-      const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-      return `${parsed.origin}${pathname}${parsed.search}`;
-    } catch {
-      return trimmed;
-    }
-  }
-  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  const queryIndex = withSlash.indexOf('?');
-  const hashIndex = withSlash.indexOf('#');
-  let splitIndex = -1;
-  if (queryIndex !== -1 && hashIndex !== -1) {
-    splitIndex = Math.min(queryIndex, hashIndex);
-  } else {
-    splitIndex = queryIndex !== -1 ? queryIndex : hashIndex;
-  }
-  const rawPathname = splitIndex !== -1 ? withSlash.slice(0, splitIndex) : withSlash;
-  const suffix = splitIndex !== -1 ? withSlash.slice(splitIndex) : '';
-  const pathname = rawPathname.replace(/\/+$/, '') || '/';
-  return `${pathname}${suffix}`;
-}
-
 function parseExpectSelectorEntry(entry: string, knownRoutes: string[]): [string, string] {
   const candidates: Array<{ prefix: string; canonicalRoute: string }> = [];
   for (const route of knownRoutes) {
     candidates.push({ prefix: route, canonicalRoute: route });
-    const normalized = normalizeRouteKeyForMatch(route);
+    const normalized = normalizeRouteKey(route);
     if (normalized !== route) {
       candidates.push({ prefix: normalized, canonicalRoute: route });
     }

@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from 'playwright';
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Page,
+  type Response,
+} from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import type {
   AuditOptions,
@@ -43,13 +50,13 @@ function buildTargetUrl(baseUrl: string, route: string): string {
   return `${normalizedBase}${normalizedRoute}`;
 }
 
-function normalizeRouteKey(route: string): string {
+export function normalizeRouteKey(route: string): string {
   const trimmed = route.trim();
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     try {
       const parsed = new URL(trimmed);
       const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-      return `${parsed.origin}${pathname}${parsed.search}`;
+      return `${parsed.origin}${pathname}${parsed.search}${parsed.hash}`;
     } catch {
       return trimmed;
     }
@@ -217,6 +224,61 @@ export async function runPageAuditChecks(
 ): Promise<RouteViewportReport> {
   const startedAt = Date.now();
   const violations: AuditViolation[] = [];
+  let lastDocResponse: { status: number; url: string } | null = null;
+  const onResponse = (res: Response) => {
+    try {
+      const req = res.request();
+      if (req.resourceType() === 'document' && req.frame() === page.mainFrame()) {
+        lastDocResponse = { status: res.status(), url: res.url() };
+      }
+    } catch {
+      // Ignore responses from detached or closed frames
+    }
+  };
+  const checkDocumentStatus = (fallbackResponse?: Response | null): string | null => {
+    if (lastDocResponse && lastDocResponse.status >= 400) {
+      return `HTTP ${lastDocResponse.status} returned for ${lastDocResponse.url}`;
+    }
+    if (fallbackResponse && fallbackResponse.status() >= 400) {
+      return `HTTP ${fallbackResponse.status()} returned for ${targetUrl}`;
+    }
+    return null;
+  };
+  const failWithError = (error: string, finalUrl = page.url()): RouteViewportReport => ({
+    route,
+    url: targetUrl,
+    finalUrl,
+    authenticated: validation?.authenticated,
+    viewport,
+    passed: false,
+    durationMs: Date.now() - startedAt,
+    violations: [],
+    error,
+  });
+
+  const ensureLandmarkVisible = async (waitTimeoutMs: number): Promise<string | null> => {
+    if (!validation?.waitForSelector) {
+      return null;
+    }
+    try {
+      await page.locator(validation.waitForSelector).first().waitFor({
+        state: 'visible',
+        timeout: waitTimeoutMs,
+      });
+      return null;
+    } catch {
+      const afterWaitUrl = page.url();
+      const postWaitRedirectError = validateRouteIdentity(route, targetUrl, afterWaitUrl, validation);
+      const postWaitStatusError = checkDocumentStatus();
+      return (
+        postWaitStatusError ||
+        postWaitRedirectError ||
+        `Route landmark selector "${validation.waitForSelector}" was not visible on ${route} within ${waitTimeoutMs}ms`
+      );
+    }
+  };
+
+  page.on('response', onResponse);
 
   try {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -226,19 +288,9 @@ export async function runPageAuditChecks(
     });
 
     const initialFinalUrl = page.url();
-
-    if (response && response.status() >= 400) {
-      return {
-        route,
-        url: targetUrl,
-        finalUrl: initialFinalUrl,
-        authenticated: validation?.authenticated,
-        viewport,
-        passed: false,
-        durationMs: Date.now() - startedAt,
-        violations: [],
-        error: `HTTP ${response.status()} returned for ${targetUrl}`,
-      };
+    const initialStatusError = checkDocumentStatus(response);
+    if (initialStatusError) {
+      return failWithError(initialStatusError, initialFinalUrl);
     }
 
     let redirectError = validateRouteIdentity(route, targetUrl, initialFinalUrl, validation);
@@ -265,62 +317,37 @@ export async function runPageAuditChecks(
       }
     }
     if (redirectError) {
-      return {
-        route,
-        url: targetUrl,
-        finalUrl: page.url(),
-        authenticated: validation?.authenticated,
-        viewport,
-        passed: false,
-        durationMs: Date.now() - startedAt,
-        violations: [],
-        error: redirectError,
-      };
+      return failWithError(redirectError);
     }
 
-    if (validation?.waitForSelector) {
-      try {
-        await page.locator(validation.waitForSelector).first().waitFor({
-          state: 'visible',
-          timeout: timeoutMs,
-        });
-      } catch {
-        const afterWaitUrl = page.url();
-        const postWaitRedirectError = validateRouteIdentity(route, targetUrl, afterWaitUrl, validation);
-        return {
-          route,
-          url: targetUrl,
-          finalUrl: afterWaitUrl,
-          authenticated: validation?.authenticated,
-          viewport,
-          passed: false,
-          durationMs: Date.now() - startedAt,
-          violations: [],
-          error:
-            postWaitRedirectError ||
-            `Route landmark selector "${validation.waitForSelector}" was not visible on ${route} within ${timeoutMs}ms`,
-        };
-      }
+    const postRedirectStatusError = checkDocumentStatus();
+    if (postRedirectStatusError) {
+      return failWithError(postRedirectStatusError);
+    }
+
+    const initialLandmarkError = await ensureLandmarkVisible(timeoutMs);
+    if (initialLandmarkError) {
+      return failWithError(initialLandmarkError);
     }
 
     // Allow client-side hydration and fonts/styles to settle
     await page.waitForTimeout(200);
 
-    // Re-check route identity after hydration to catch client-side redirects
+    // Re-check document status, route identity, and landmark survival after hydration
+    const settledStatusError = checkDocumentStatus();
+    if (settledStatusError) {
+      return failWithError(settledStatusError);
+    }
+
     const settledUrl = page.url();
     const settledRedirectError = validateRouteIdentity(route, targetUrl, settledUrl, validation);
     if (settledRedirectError) {
-      return {
-        route,
-        url: targetUrl,
-        finalUrl: settledUrl,
-        authenticated: validation?.authenticated,
-        viewport,
-        passed: false,
-        durationMs: Date.now() - startedAt,
-        violations: [],
-        error: settledRedirectError,
-      };
+      return failWithError(settledRedirectError, settledUrl);
+    }
+
+    const settledLandmarkError = await ensureLandmarkVisible(Math.min(timeoutMs, 1000));
+    if (settledLandmarkError) {
+      return failWithError(settledLandmarkError);
     }
 
     // 1. Run axe-core WCAG 2.0/2.1 AA contrast & accessibility checks
@@ -347,10 +374,59 @@ export async function runPageAuditChecks(
     const domViolations = await page.evaluate(evaluateDomGuardrails, viewport.width);
     violations.push(...domViolations);
 
+    // 3. Re-verify document status, route identity, and landmark after audit checks
+    const finalUrl = page.url();
+    const finalStatusError = checkDocumentStatus();
+    if (finalStatusError) {
+      return {
+        route,
+        url: targetUrl,
+        finalUrl,
+        authenticated: validation?.authenticated,
+        viewport,
+        passed: false,
+        durationMs: Date.now() - startedAt,
+        violations,
+        error: finalStatusError,
+      };
+    }
+
+    const finalRedirectError = validateRouteIdentity(route, targetUrl, finalUrl, validation);
+    if (finalRedirectError) {
+      return {
+        route,
+        url: targetUrl,
+        finalUrl,
+        authenticated: validation?.authenticated,
+        viewport,
+        passed: false,
+        durationMs: Date.now() - startedAt,
+        violations,
+        error: finalRedirectError,
+      };
+    }
+
+    if (validation?.waitForSelector) {
+      const stillVisible = await page.locator(validation.waitForSelector).first().isVisible();
+      if (!stillVisible) {
+        return {
+          route,
+          url: targetUrl,
+          finalUrl,
+          authenticated: validation?.authenticated,
+          viewport,
+          passed: false,
+          durationMs: Date.now() - startedAt,
+          violations,
+          error: `Route landmark selector "${validation.waitForSelector}" disappeared on ${route} during audit`,
+        };
+      }
+    }
+
     return {
       route,
       url: targetUrl,
-      finalUrl: page.url(),
+      finalUrl,
       authenticated: validation?.authenticated,
       viewport,
       passed: violations.length === 0,
@@ -369,6 +445,8 @@ export async function runPageAuditChecks(
       violations,
       error: err instanceof Error ? err.message : String(err),
     };
+  } finally {
+    page.off('response', onResponse);
   }
 }
 
@@ -450,21 +528,53 @@ export async function runAudit(options: AuditOptions): Promise<AuditReport> {
                   }
                 }
                 const extraHeaders = options.extraHTTPHeaders;
+                const isLoopbackOrigin = (origin: string): boolean => {
+                  try {
+                    const hostname = new URL(origin).hostname;
+                    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]';
+                  } catch {
+                    return false;
+                  }
+                };
                 await authContext.route('**/*', async (intercepted) => {
-                  const reqUrl = intercepted.request().url();
+                  const req = intercepted.request();
+                  const reqUrl = req.url();
+                  let reqOrigin = '';
                   let isAllowedOrigin = false;
                   try {
-                    isAllowedOrigin = allowedOrigins.has(new URL(reqUrl).origin);
+                    reqOrigin = new URL(reqUrl).origin;
+                    isAllowedOrigin = allowedOrigins.has(reqOrigin);
                   } catch {
                     isAllowedOrigin = false;
                   }
-                  if (isAllowedOrigin) {
-                    await intercepted.continue({
-                      headers: mergeRequestHeaders(intercepted.request().headers(), extraHeaders),
-                    });
-                  } else {
+                  if (!isAllowedOrigin) {
                     await intercepted.continue();
+                    return;
                   }
+
+                  const mergedHeaders = mergeRequestHeaders(req.headers(), extraHeaders);
+                  // Use maxRedirects: 0 + fulfill so Playwright never carries overridden
+                  // auth headers across a cross-origin HTTP redirect.
+                  const fetched = await intercepted.fetch({
+                    maxRedirects: 0,
+                    headers: mergedHeaders,
+                  });
+                  const status = fetched.status();
+                  const isRedirect = status >= 300 && status < 400;
+                  const method = req.method().toUpperCase();
+                  if (
+                    !isRedirect &&
+                    (method === 'GET' || method === 'HEAD') &&
+                    req.resourceType() === 'document' &&
+                    isLoopbackOrigin(reqOrigin)
+                  ) {
+                    // For loopback non-redirecting documents, continue natively so Chromium
+                    // retains loopback IPAddressSpace for local cross-port subresources.
+                    await fetched.dispose();
+                    await intercepted.continue({ headers: mergedHeaders });
+                    return;
+                  }
+                  await intercepted.fulfill({ response: fetched });
                 });
               }
               authPage = await authContext.newPage();
