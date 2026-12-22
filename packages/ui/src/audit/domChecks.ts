@@ -291,12 +291,7 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
       style.clip === 'rect(0px, 0px, 0px, 0px)' ||
       style.clip === 'rect(0, 0, 0, 0)' ||
       /inset\(\s*(50|100)%\s*\)/i.test(style.clipPath || '');
-    const clipsOverflow =
-      style.overflow === 'hidden' ||
-      style.overflow === 'clip' ||
-      ((style.overflowX === 'hidden' || style.overflowX === 'clip') &&
-        (style.overflowY === 'hidden' || style.overflowY === 'clip'));
-    return isTinyBox && isPositionedOutOfFlow && (hasHiddenClip || clipsOverflow);
+    return isTinyBox && isPositionedOutOfFlow && hasHiddenClip;
   };
 
   // 7. Clipped Scrollable Containers (overflow-y: hidden with vertical overflow)

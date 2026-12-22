@@ -229,6 +229,9 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       <div class="clipped-scroll sr-only" data-testid="fake-sr-only-clipped" style="position: relative; width: 200px; height: 40px; overflow-y: hidden;">
         <div style="height: 180px;">Visibly clipped despite sr-only class</div>
       </div>
+      <div style="position: relative; height: 24px;">
+        <span data-testid="collapsed-abs-clipped" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Collapsed without clip marker</span>
+      </div>
       <p class="wide-prose" data-testid="wide-prose">
         Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam.
       </p>
@@ -446,6 +449,7 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(formatted).toContain('[data-testid="ancestor-clipped-btn"]');
     expect(formatted).toContain('[data-testid="clipped-box"]');
     expect(formatted).toContain('[data-testid="fake-sr-only-clipped"]');
+    expect(formatted).toContain('[data-testid="collapsed-abs-clipped"]');
     expect(formatted).not.toContain('[data-testid="sr-only-v3"]');
     expect(formatted).not.toContain('[data-testid="sr-only-v4"]');
     expect(formatted).toContain('[data-testid="broken-img"]');
