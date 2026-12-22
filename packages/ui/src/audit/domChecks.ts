@@ -283,6 +283,17 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
     }
   }
 
+  const isVisuallyHidden = (el: Element, style: CSSStyleDeclaration): boolean => {
+    const rect = el.getBoundingClientRect();
+    const isTinyBox = rect.width <= 1.5 && rect.height <= 1.5;
+    const isPositionedOutOfFlow = style.position === 'absolute' || style.position === 'fixed';
+    const hasHiddenClip =
+      style.clip === 'rect(0px, 0px, 0px, 0px)' ||
+      style.clip === 'rect(0, 0, 0, 0)' ||
+      /inset\(\s*(50|100)%\s*\)/i.test(style.clipPath || '');
+    return isTinyBox && isPositionedOutOfFlow && hasHiddenClip;
+  };
+
   // 7. Clipped Scrollable Containers (overflow-y: hidden with vertical overflow)
   const allElements = Array.from(document.querySelectorAll('body *')).filter(isVisible);
   for (const el of allElements) {
@@ -292,6 +303,9 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
     }
     const style = window.getComputedStyle(el);
     if (style.display === 'inline') {
+      continue;
+    }
+    if (isVisuallyHidden(el, style)) {
       continue;
     }
     const classStr = typeof el.className === 'string' ? el.className : '';

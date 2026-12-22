@@ -102,6 +102,10 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     <main>
       <h1>Dashboard</h1>
       <p>Clean, high-contrast prose paragraph well below 760px width threshold.</p>
+      <div style="overflow: hidden; height: 24px;" role="status" aria-busy="true">
+        <span class="sr-only" data-testid="sr-only-v3" style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;">Loading...</span>
+        <span class="sr-only" data-testid="sr-only-v4" style="position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;">Loading more content for screen readers...</span>
+      </div>
       <img src="/deferred-offscreen.png" loading="lazy" alt="Deferred asset" width="60" height="60" style="display: block; margin-top: 2400px;" />
     </main>
     <aside aria-label="Inspector" style="display: none;">Hidden desktop inspector</aside>
@@ -221,6 +225,12 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       <div class="overflow-box" data-testid="wide-box">Overflowing content</div>
       <div class="clipped-scroll" data-testid="clipped-box">
         <div style="height: 180px;">Clipped tall inner content</div>
+      </div>
+      <div class="clipped-scroll sr-only" data-testid="fake-sr-only-clipped" style="position: relative; width: 200px; height: 40px; overflow-y: hidden;">
+        <div style="height: 180px;">Visibly clipped despite sr-only class</div>
+      </div>
+      <div style="position: relative; height: 24px;">
+        <span data-testid="collapsed-abs-clipped" style="position: absolute; width: 1px; height: 1px; overflow: hidden;">Collapsed without clip marker</span>
       </div>
       <p class="wide-prose" data-testid="wide-prose">
         Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam.
@@ -438,6 +448,10 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(formatted).toContain('[data-testid="wrapped-badge"]');
     expect(formatted).toContain('[data-testid="ancestor-clipped-btn"]');
     expect(formatted).toContain('[data-testid="clipped-box"]');
+    expect(formatted).toContain('[data-testid="fake-sr-only-clipped"]');
+    expect(formatted).toContain('[data-testid="collapsed-abs-clipped"]');
+    expect(formatted).not.toContain('[data-testid="sr-only-v3"]');
+    expect(formatted).not.toContain('[data-testid="sr-only-v4"]');
     expect(formatted).toContain('[data-testid="broken-img"]');
   }, 60000);
 
