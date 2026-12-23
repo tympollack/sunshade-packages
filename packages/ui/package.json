@@ -79,7 +79,7 @@
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@digitalcanopy/supabase": "*",
-    "playwright": "^1.65.1"
+    "playwright": "^1.66.1"
   },
   "peerDependencies": {
     "nativewind": "*",
