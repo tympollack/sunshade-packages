@@ -113,10 +113,20 @@ jobs:
         shell: bash
         run: ${{ inputs.install-command }}
 
+      - name: Install @digitalcanopy/security CLI
+        if: ${{ inputs.run-env-audit || inputs.scan-paths != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI_DIR="${RUNNER_TEMP}/sunshade-security-cli"
+          mkdir -p "${CLI_DIR}"
+          (cd "${CLI_DIR}" && npm install --prefix "${CLI_DIR}" --no-save --no-package-lock @digitalcanopy/security@0.2.0)
+          test -f "${CLI_DIR}/node_modules/@digitalcanopy/security/dist/cli.js"
+
       - name: Audit public environment variable names
         if: ${{ inputs.run-env-audit }}
         shell: bash
-        run: npx --yes @digitalcanopy/security@0.2.0 env --json
+        run: node "${RUNNER_TEMP}/sunshade-security-cli/node_modules/@digitalcanopy/security/dist/cli.js" env --json
 
       - name: Audit dependencies (full summary + prod gate)
         if: ${{ inputs.run-npm-audit }}
@@ -139,7 +149,7 @@ jobs:
       - name: Scan build artifacts for secrets
         if: ${{ inputs.scan-paths != '' }}
         shell: bash
-        run: npx --yes @digitalcanopy/security@0.2.0 scan ${{ inputs.scan-paths }} --json
+        run: node "${RUNNER_TEMP}/sunshade-security-cli/node_modules/@digitalcanopy/security/dist/cli.js" scan ${{ inputs.scan-paths }} --json
 
   codeql:
     name: CodeQL Static Analysis
