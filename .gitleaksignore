@@ -1,0 +1,11 @@
+# Verified historical synthetic unit-test fixtures (no real credentials).
+# Keeping full-history gitleaks scanning enabled without excluding whole files or rules.
+
+# Synthetic PEM whitespace test fixture in @digitalcanopy/security unit tests
+416be5fec2ee459ab9042ce4ce26002af375f250:packages/security/src/__tests__/security.test.ts:private-key:351
+
+# Synthetic bare PEM delimiter test fixture in @digitalcanopy/security unit tests
+f572bbf3117d18850457001e5b75a639ad6e67a0:packages/security/src/__tests__/security.test.ts:private-key:239
+
+# Synthetic mock did:key identifier in @digitalcanopy/links unit tests
+89a5a6c799e82515701bb7595889aa9b56c65636:packages/links/src/__tests__/client.test.ts:generic-api-key:117
