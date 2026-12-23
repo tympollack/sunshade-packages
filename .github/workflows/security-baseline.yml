@@ -43,6 +43,11 @@ on:
         type: string
         required: false
         default: 'high'
+      npm-audit-advisory:
+        description: Report prod npm audit findings as warnings without failing the job (for repos with tracked upstream/major-migration CVE backlogs)
+        type: boolean
+        required: false
+        default: false
       run-secret-scan:
         description: Run pinned gitleaks secret scan over repository history
         type: boolean
@@ -101,10 +106,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -119,7 +124,13 @@ jobs:
           set -euo pipefail
           npm audit --json > /tmp/npm-audit-full.json || true
           node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('/tmp/npm-audit-full.json','utf8')); const v=(d.metadata&&d.metadata.vulnerabilities)||{}; console.log('npm audit (all deps):', JSON.stringify(v));"
-          npm audit --omit=dev --audit-level=${{ inputs.npm-audit-level }}
+          if [ "${{ inputs.npm-audit-advisory }}" = "true" ]; then
+            if ! npm audit --omit=dev --audit-level=${{ inputs.npm-audit-level }}; then
+              echo "::warning::Production npm audit found vulnerabilities at or above '${{ inputs.npm-audit-level }}' (advisory mode enabled for tracked CVE backlog)"
+            fi
+          else
+            npm audit --omit=dev --audit-level=${{ inputs.npm-audit-level }}
+          fi
 
   env-and-bundle-scan:
     name: Env & Bundle Secret Scan
