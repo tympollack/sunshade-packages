@@ -165,6 +165,88 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
         return;
       }
 
+      if (req.url === '/scroller-edge-cases-pass') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RTL and Reverse Scrollers</title>
+    <style>
+      body { margin: 0; background: #0f172a; color: #f8fafc; font-family: sans-serif; }
+      .rtl-scroller { direction: rtl; display: flex; gap: 12px; width: 300px; overflow-x: auto; padding: 8px; box-sizing: border-box; }
+      .col-rev-scroller { display: flex; flex-direction: column-reverse; height: 120px; width: 300px; overflow-y: auto; gap: 12px; padding: 8px; box-sizing: border-box; }
+      .clip-wrap { width: 300px; overflow: hidden; }
+      .item { flex: 0 0 280px; }
+      .v-item { flex: 0 0 80px; }
+      .btn { min-width: 40px; min-height: 40px; background: #047857; color: #ffffff; border: none; padding: 8px 12px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 style="margin: 8px; font-size: 16px;">Reverse Scrollers</h1>
+      <div class="clip-wrap">
+        <div class="rtl-scroller" data-testid="rtl-scroller">
+          <div class="item"><button type="button" class="btn" data-testid="rtl-btn-1">Start</button></div>
+          <div class="item"><button type="button" class="btn" data-testid="rtl-btn-2">Middle</button></div>
+          <div class="item"><button type="button" class="btn" data-testid="rtl-btn-3">Far Left</button></div>
+        </div>
+      </div>
+      <div class="clip-wrap" style="height: 120px;">
+        <div class="col-rev-scroller" data-testid="col-rev-scroller">
+          <div class="v-item"><button type="button" class="btn" data-testid="col-rev-btn-1">Bottom</button></div>
+          <div class="v-item"><button type="button" class="btn" data-testid="col-rev-btn-2">Middle</button></div>
+          <div class="v-item"><button type="button" class="btn" data-testid="col-rev-btn-3">Top</button></div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>`);
+        return;
+      }
+
+      if (req.url === '/scroller-edge-cases-fail') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Invalid Scroller Clipping</title>
+    <style>
+      body { margin: 0; background: #0f172a; color: #f8fafc; font-family: sans-serif; }
+      .pos-clip-wrap { position: relative; width: 300px; height: 100px; overflow: clip; }
+      .static-scroller { position: static; width: 300px; height: 100px; overflow-x: auto; }
+      .track { width: 900px; height: 60px; }
+      .abs-btn { position: absolute; left: 500px; top: 10px; min-width: 40px; min-height: 40px; background: #047857; color: #ffffff; border: none; }
+      .collapsed-wrap { width: 300px; height: 200px; overflow: hidden; display: flex; flex-direction: column; margin-top: 16px; }
+      .full-header { flex: 0 0 200px; }
+      .collapsed-scroller { flex: 1; min-height: 0; overflow-y: auto; }
+      .btn { min-width: 40px; min-height: 40px; background: #047857; color: #ffffff; border: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="pos-clip-wrap" data-testid="pos-clip-wrap">
+        <div class="static-scroller">
+          <div class="track">
+            <button type="button" class="abs-btn" data-testid="escaped-abs-btn">Hidden Abs</button>
+          </div>
+        </div>
+      </div>
+      <div class="collapsed-wrap" data-testid="collapsed-wrap">
+        <div class="full-header"><h1 style="margin: 8px; font-size: 16px;">Full Header</h1></div>
+        <div class="collapsed-scroller">
+          <button type="button" class="btn" data-testid="collapsed-btn">Unreachable</button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>`);
+        return;
+      }
+
       res.writeHead(404);
       res.end('Not Found');
     });
@@ -355,6 +437,31 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(
       clippedResult?.violations.some(
         (v) => v.category === 'clipped-control' && v.selector.includes('scroller-cut-off-btn')
+      )
+    ).toBe(true);
+  }, 60000);
+
+  it('handles RTL/column-reverse scrollers while catching escaped positioned controls and collapsed scrollers', async () => {
+    const report = await runAudit({
+      url: baseUrl,
+      routes: ['/scroller-edge-cases-pass', '/scroller-edge-cases-fail'],
+      viewports: parseViewports('desktop:1280x800'),
+    });
+
+    const passResult = report.results.find((r) => r.route === '/scroller-edge-cases-pass');
+    expect(passResult?.passed).toBe(true);
+    expect(passResult?.violations).toEqual([]);
+
+    const failResult = report.results.find((r) => r.route === '/scroller-edge-cases-fail');
+    expect(failResult?.passed).toBe(false);
+    expect(
+      failResult?.violations.some(
+        (v) => v.category === 'clipped-control' && v.selector.includes('escaped-abs-btn')
+      )
+    ).toBe(true);
+    expect(
+      failResult?.violations.some(
+        (v) => v.category === 'clipped-control' && v.selector.includes('collapsed-btn')
       )
     ).toBe(true);
   }, 60000);
