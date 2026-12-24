@@ -95,9 +95,9 @@ jobs:
         id: changesets
         uses: changesets/action@v2
         with:
-          publish: npm run release
-          title: "Version Packages"
-          commit: "chore: version packages"
+          publish-script: npm run release
+          pr-title: "Version Packages"
+          commit-message: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
