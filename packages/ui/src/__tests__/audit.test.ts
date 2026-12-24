@@ -209,6 +209,27 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
           </div>
         </div>
       </div>
+      <div style="width: 299.6px; overflow: hidden; margin-top: 8px;">
+        <div style="width: 299.6px; overflow-x: auto;" data-testid="fractional-x-scroller">
+          <div style="width: 1800px; height: 48px; display: flex; justify-content: flex-end; align-items: center;">
+            <button type="button" class="btn" data-testid="fractional-x-end-btn">End X</button>
+          </div>
+        </div>
+      </div>
+      <div style="width: 200px; height: 199.6px; overflow: hidden; margin-top: 8px;">
+        <div style="height: 199.6px; overflow-y: auto;" data-testid="fractional-y-scroller">
+          <div style="height: 1800px; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start;">
+            <button type="button" class="btn" data-testid="fractional-y-end-btn">End Y</button>
+          </div>
+        </div>
+      </div>
+      <div style="position: relative; width: 500px; height: 60px; margin-top: 8px;">
+        <div style="position: static; width: 200px; height: 60px; overflow: hidden;">
+          <span style="translate: 0px;">
+            <button type="button" class="btn" style="position: absolute; left: 300px; top: 8px;" data-testid="inline-translate-escaped-btn">Visible</button>
+          </span>
+        </div>
+      </div>
     </main>
   </body>
 </html>`);
@@ -258,6 +279,9 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
       <div class="translate-clip-wrap" data-testid="translate-clip-wrap">
         <button type="button" class="abs-btn" data-testid="translated-clip-btn">Hidden Translate</button>
       </div>
+      <span style="display: inline-block; width: 200px; height: 60px; overflow: hidden; translate: 0px; margin-top: 16px;" data-testid="inline-block-translate-wrap">
+        <button type="button" class="btn" style="position: absolute; left: 300px; top: 8px;" data-testid="inline-block-translate-btn">Clipped IB</button>
+      </span>
       <div class="collapsed-wrap" data-testid="collapsed-wrap">
         <div class="full-header"><h1 style="margin: 8px; font-size: 16px;">Full Header</h1></div>
         <div class="collapsed-scroller">
@@ -490,6 +514,11 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(
       failResult?.violations.some(
         (v) => v.category === 'clipped-control' && v.selector.includes('translated-clip-btn')
+      )
+    ).toBe(true);
+    expect(
+      failResult?.violations.some(
+        (v) => v.category === 'clipped-control' && v.selector.includes('inline-block-translate-btn')
       )
     ).toBe(true);
     expect(

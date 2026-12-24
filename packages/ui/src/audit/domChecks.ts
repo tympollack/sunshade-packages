@@ -87,18 +87,59 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
 
   const establishesContainingBlock = (pos: string, style: CSSStyleDeclaration): boolean => {
     if (pos === 'absolute' && style.position !== 'static') return true;
-    if (style.transform && style.transform !== 'none') return true;
-    if (style.translate && style.translate !== 'none') return true;
-    if (style.rotate && style.rotate !== 'none') return true;
-    if (style.scale && style.scale !== 'none') return true;
-    if (style.perspective && style.perspective !== 'none') return true;
+    const isTransformable = style.display !== 'inline' && style.display !== 'contents';
+    if (isTransformable) {
+      if (style.transform && style.transform !== 'none') return true;
+      if (style.translate && style.translate !== 'none') return true;
+      if (style.rotate && style.rotate !== 'none') return true;
+      if (style.scale && style.scale !== 'none') return true;
+      if (style.perspective && style.perspective !== 'none') return true;
+      const willChange = style.willChange || '';
+      if (/\b(transform|translate|rotate|scale|perspective)\b/.test(willChange)) return true;
+    }
     if (style.filter && style.filter !== 'none') return true;
     if (style.backdropFilter && style.backdropFilter !== 'none') return true;
     const willChange = style.willChange || '';
-    if (/\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(willChange)) return true;
+    if (/\b(filter|backdrop-filter)\b/.test(willChange)) return true;
     const contain = style.contain || '';
     if (/\b(layout|paint|strict|content)\b/.test(contain)) return true;
     return false;
+  };
+
+  const getVisualScale = (el: Element): { scaleX: number; scaleY: number } => {
+    let scaleX = 1;
+    let scaleY = 1;
+    let cur: Element | null = el;
+    while (cur && cur.nodeType === 1) {
+      const style = window.getComputedStyle(cur);
+      const isTransformable = style.display !== 'inline' && style.display !== 'contents';
+      if (isTransformable) {
+        if (style.transform && style.transform !== 'none') {
+          try {
+            const m = new DOMMatrixReadOnly(style.transform);
+            const sx = Math.hypot(m.a, m.b);
+            const sy = Math.hypot(m.c, m.d);
+            if (sx > 0) scaleX *= sx;
+            if (sy > 0) scaleY *= sy;
+          } catch {
+            // Ignore unparseable transform strings
+          }
+        }
+        if (style.scale && style.scale !== 'none') {
+          const parts = style.scale.trim().split(/\s+/).map(Number);
+          if (parts.length >= 1 && Number.isFinite(parts[0]) && parts[0] > 0) {
+            scaleX *= parts[0];
+            const sy =
+              parts.length >= 2 && Number.isFinite(parts[1]) && parts[1] > 0
+                ? parts[1]
+                : parts[0];
+            scaleY *= sy;
+          }
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return { scaleX, scaleY };
   };
 
   // 2. Clipped Interactive Controls & Mobile Tap Targets
@@ -161,53 +202,54 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
         }
       }
 
-      const ancestorEl = ancestor as HTMLElement;
-      if (
+      const hasHorizontalScroll =
         (aStyle.overflowX === 'auto' || aStyle.overflowX === 'scroll') &&
         ancestor.clientWidth > 0 &&
-        ancestor.scrollWidth > ancestor.clientWidth + 1
-      ) {
-        const scaleX = ancestorEl.offsetWidth > 0 ? aRect.width / ancestorEl.offsetWidth : 1;
-        const innerLeft = aRect.left + ancestor.clientLeft * scaleX;
-        const innerRight = innerLeft + ancestor.clientWidth * scaleX;
-        const visualScrollLeft = ancestor.scrollLeft * scaleX;
-        const visualScrollWidth = ancestor.scrollWidth * scaleX;
-        const isFlex = aStyle.display.includes('flex');
-        const isRowReverse = isFlex && aStyle.flexDirection === 'row-reverse';
-        const isReversedX = (aStyle.direction === 'rtl') !== isRowReverse;
-        const scrollMinX = isReversedX
-          ? innerRight - visualScrollLeft - visualScrollWidth
-          : innerLeft - visualScrollLeft;
-        const scrollMaxX = isReversedX
-          ? innerRight - visualScrollLeft
-          : scrollMinX + visualScrollWidth;
-        if (checkLeft >= scrollMinX - 1 && checkRight <= scrollMaxX + 1) {
-          checkLeft = aRect.left;
-          checkRight = aRect.right;
-        }
-      }
-
-      if (
+        ancestor.scrollWidth > ancestor.clientWidth + 1;
+      const hasVerticalScroll =
         (aStyle.overflowY === 'auto' || aStyle.overflowY === 'scroll') &&
         ancestor.clientHeight > 0 &&
-        ancestor.scrollHeight > ancestor.clientHeight + 1
-      ) {
-        const scaleY = ancestorEl.offsetHeight > 0 ? aRect.height / ancestorEl.offsetHeight : 1;
-        const innerTop = aRect.top + ancestor.clientTop * scaleY;
-        const innerBottom = innerTop + ancestor.clientHeight * scaleY;
-        const visualScrollTop = ancestor.scrollTop * scaleY;
-        const visualScrollHeight = ancestor.scrollHeight * scaleY;
-        const isReversedY =
-          aStyle.display.includes('flex') && aStyle.flexDirection === 'column-reverse';
-        const scrollMinY = isReversedY
-          ? innerBottom - visualScrollTop - visualScrollHeight
-          : innerTop - visualScrollTop;
-        const scrollMaxY = isReversedY
-          ? innerBottom - visualScrollTop
-          : scrollMinY + visualScrollHeight;
-        if (checkTop >= scrollMinY - 1 && checkBottom <= scrollMaxY + 1) {
-          checkTop = aRect.top;
-          checkBottom = aRect.bottom;
+        ancestor.scrollHeight > ancestor.clientHeight + 1;
+
+      if (hasHorizontalScroll || hasVerticalScroll) {
+        const { scaleX, scaleY } = getVisualScale(ancestor);
+        if (hasHorizontalScroll) {
+          const innerLeft = aRect.left + ancestor.clientLeft * scaleX;
+          const innerRight = innerLeft + ancestor.clientWidth * scaleX;
+          const visualScrollLeft = ancestor.scrollLeft * scaleX;
+          const visualScrollWidth = ancestor.scrollWidth * scaleX;
+          const isFlex = aStyle.display.includes('flex');
+          const isRowReverse = isFlex && aStyle.flexDirection === 'row-reverse';
+          const isReversedX = (aStyle.direction === 'rtl') !== isRowReverse;
+          const scrollMinX = isReversedX
+            ? innerRight - visualScrollLeft - visualScrollWidth
+            : innerLeft - visualScrollLeft;
+          const scrollMaxX = isReversedX
+            ? innerRight - visualScrollLeft
+            : scrollMinX + visualScrollWidth;
+          if (checkLeft >= scrollMinX - 1 && checkRight <= scrollMaxX + 1) {
+            checkLeft = aRect.left;
+            checkRight = aRect.right;
+          }
+        }
+
+        if (hasVerticalScroll) {
+          const innerTop = aRect.top + ancestor.clientTop * scaleY;
+          const innerBottom = innerTop + ancestor.clientHeight * scaleY;
+          const visualScrollTop = ancestor.scrollTop * scaleY;
+          const visualScrollHeight = ancestor.scrollHeight * scaleY;
+          const isReversedY =
+            aStyle.display.includes('flex') && aStyle.flexDirection === 'column-reverse';
+          const scrollMinY = isReversedY
+            ? innerBottom - visualScrollTop - visualScrollHeight
+            : innerTop - visualScrollTop;
+          const scrollMaxY = isReversedY
+            ? innerBottom - visualScrollTop
+            : scrollMinY + visualScrollHeight;
+          if (checkTop >= scrollMinY - 1 && checkBottom <= scrollMaxY + 1) {
+            checkTop = aRect.top;
+            checkBottom = aRect.bottom;
+          }
         }
       }
 
