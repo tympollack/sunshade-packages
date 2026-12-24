@@ -88,11 +88,14 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
   const establishesContainingBlock = (pos: string, style: CSSStyleDeclaration): boolean => {
     if (pos === 'absolute' && style.position !== 'static') return true;
     if (style.transform && style.transform !== 'none') return true;
+    if (style.translate && style.translate !== 'none') return true;
+    if (style.rotate && style.rotate !== 'none') return true;
+    if (style.scale && style.scale !== 'none') return true;
     if (style.perspective && style.perspective !== 'none') return true;
     if (style.filter && style.filter !== 'none') return true;
     if (style.backdropFilter && style.backdropFilter !== 'none') return true;
     const willChange = style.willChange || '';
-    if (/\b(transform|perspective|filter|backdrop-filter)\b/.test(willChange)) return true;
+    if (/\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(willChange)) return true;
     const contain = style.contain || '';
     if (/\b(layout|paint|strict|content)\b/.test(contain)) return true;
     return false;
@@ -129,8 +132,8 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
           ancestor = ancestor.parentElement;
           continue;
         }
-        currentPos = aStyle.position;
       }
+      currentPos = aStyle.position;
 
       const aClass = typeof ancestor.className === 'string' ? ancestor.className : '';
       const isTextTruncate =
@@ -158,22 +161,26 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
         }
       }
 
+      const ancestorEl = ancestor as HTMLElement;
       if (
         (aStyle.overflowX === 'auto' || aStyle.overflowX === 'scroll') &&
         ancestor.clientWidth > 0 &&
         ancestor.scrollWidth > ancestor.clientWidth + 1
       ) {
-        const innerLeft = aRect.left + ancestor.clientLeft;
-        const innerRight = innerLeft + ancestor.clientWidth;
+        const scaleX = ancestorEl.offsetWidth > 0 ? aRect.width / ancestorEl.offsetWidth : 1;
+        const innerLeft = aRect.left + ancestor.clientLeft * scaleX;
+        const innerRight = innerLeft + ancestor.clientWidth * scaleX;
+        const visualScrollLeft = ancestor.scrollLeft * scaleX;
+        const visualScrollWidth = ancestor.scrollWidth * scaleX;
         const isFlex = aStyle.display.includes('flex');
         const isRowReverse = isFlex && aStyle.flexDirection === 'row-reverse';
         const isReversedX = (aStyle.direction === 'rtl') !== isRowReverse;
         const scrollMinX = isReversedX
-          ? innerRight - ancestor.scrollLeft - ancestor.scrollWidth
-          : innerLeft - ancestor.scrollLeft;
+          ? innerRight - visualScrollLeft - visualScrollWidth
+          : innerLeft - visualScrollLeft;
         const scrollMaxX = isReversedX
-          ? innerRight - ancestor.scrollLeft
-          : scrollMinX + ancestor.scrollWidth;
+          ? innerRight - visualScrollLeft
+          : scrollMinX + visualScrollWidth;
         if (checkLeft >= scrollMinX - 1 && checkRight <= scrollMaxX + 1) {
           checkLeft = aRect.left;
           checkRight = aRect.right;
@@ -185,16 +192,19 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
         ancestor.clientHeight > 0 &&
         ancestor.scrollHeight > ancestor.clientHeight + 1
       ) {
-        const innerTop = aRect.top + ancestor.clientTop;
-        const innerBottom = innerTop + ancestor.clientHeight;
+        const scaleY = ancestorEl.offsetHeight > 0 ? aRect.height / ancestorEl.offsetHeight : 1;
+        const innerTop = aRect.top + ancestor.clientTop * scaleY;
+        const innerBottom = innerTop + ancestor.clientHeight * scaleY;
+        const visualScrollTop = ancestor.scrollTop * scaleY;
+        const visualScrollHeight = ancestor.scrollHeight * scaleY;
         const isReversedY =
           aStyle.display.includes('flex') && aStyle.flexDirection === 'column-reverse';
         const scrollMinY = isReversedY
-          ? innerBottom - ancestor.scrollTop - ancestor.scrollHeight
-          : innerTop - ancestor.scrollTop;
+          ? innerBottom - visualScrollTop - visualScrollHeight
+          : innerTop - visualScrollTop;
         const scrollMaxY = isReversedY
-          ? innerBottom - ancestor.scrollTop
-          : scrollMinY + ancestor.scrollHeight;
+          ? innerBottom - visualScrollTop
+          : scrollMinY + visualScrollHeight;
         if (checkTop >= scrollMinY - 1 && checkBottom <= scrollMaxY + 1) {
           checkTop = aRect.top;
           checkBottom = aRect.bottom;
