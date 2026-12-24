@@ -95,43 +95,80 @@ export function evaluateDomGuardrails(viewportWidth: number): AuditViolation[] {
     const selector = buildSelector(el);
     interactiveRects.push({ el, selector, rect });
 
-    if ((rect.left < -1 || rect.right > viewportWidth + 1) && !isInsideHorizontalScroller(el)) {
+    let checkLeft = rect.left;
+    let checkRight = rect.right;
+    let checkTop = rect.top;
+    let checkBottom = rect.bottom;
+    let reportedClip = false;
+
+    // Walk ancestors upward, checking overflow: hidden|clip against the effective
+    // reachable bounds. When crossing a working scroll container on an axis, narrow
+    // that axis to the scroll container's own bounds (if the control is reachable
+    // within its scroll range) so reachable scrolled content isn't flagged while a
+    // genuinely clipped scroll container or unreachable control still fails.
+    let ancestor = el.parentElement;
+    while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+      const aStyle = window.getComputedStyle(ancestor);
+      const aClass = typeof ancestor.className === 'string' ? ancestor.className : '';
+      const isTextTruncate =
+        aStyle.textOverflow === 'ellipsis' ||
+        aClass.includes('truncate') ||
+        aClass.includes('line-clamp');
+      const aRect = ancestor.getBoundingClientRect();
+
+      if (!isTextTruncate) {
+        const clipsX =
+          (aStyle.overflowX === 'hidden' || aStyle.overflowX === 'clip') &&
+          (checkLeft < aRect.left - 1 || checkRight > aRect.right + 1);
+        const clipsY =
+          (aStyle.overflowY === 'hidden' || aStyle.overflowY === 'clip') &&
+          (checkTop < aRect.top - 1 || checkBottom > aRect.bottom + 1);
+        if (clipsX || clipsY) {
+          violations.push({
+            category: 'clipped-control',
+            severity: 'error',
+            selector,
+            message: `Interactive control is clipped by ancestor ${buildSelector(ancestor)} (${clipsX ? 'horizontal' : 'vertical'} overflow: ${clipsX ? aStyle.overflowX : aStyle.overflowY})`,
+          });
+          reportedClip = true;
+          break;
+        }
+      }
+
+      if (
+        (aStyle.overflowX === 'auto' || aStyle.overflowX === 'scroll') &&
+        ancestor.scrollWidth > ancestor.clientWidth + 1
+      ) {
+        const scrollMinX = aRect.left + ancestor.clientLeft - ancestor.scrollLeft;
+        const scrollMaxX = scrollMinX + ancestor.scrollWidth;
+        if (checkLeft >= scrollMinX - 1 && checkRight <= scrollMaxX + 1) {
+          checkLeft = aRect.left;
+          checkRight = aRect.right;
+        }
+      }
+
+      if (
+        (aStyle.overflowY === 'auto' || aStyle.overflowY === 'scroll') &&
+        ancestor.scrollHeight > ancestor.clientHeight + 1
+      ) {
+        const scrollMinY = aRect.top + ancestor.clientTop - ancestor.scrollTop;
+        const scrollMaxY = scrollMinY + ancestor.scrollHeight;
+        if (checkTop >= scrollMinY - 1 && checkBottom <= scrollMaxY + 1) {
+          checkTop = aRect.top;
+          checkBottom = aRect.bottom;
+        }
+      }
+
+      ancestor = ancestor.parentElement;
+    }
+
+    if (!reportedClip && (checkLeft < -1 || checkRight > viewportWidth + 1)) {
       violations.push({
         category: 'clipped-control',
         severity: 'error',
         selector,
-        message: `Interactive control extends outside [0, ${viewportWidth}] viewport bounds (left=${Math.round(rect.left)}, right=${Math.round(rect.right)})`,
+        message: `Interactive control extends outside [0, ${viewportWidth}] viewport bounds (left=${Math.round(checkLeft)}, right=${Math.round(checkRight)})`,
       });
-    } else {
-      // Check if an ancestor with overflow: hidden|clip cuts off this control inside the viewport
-      let ancestor = el.parentElement;
-      while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
-        const aStyle = window.getComputedStyle(ancestor);
-        const aClass = typeof ancestor.className === 'string' ? ancestor.className : '';
-        const isTextTruncate =
-          aStyle.textOverflow === 'ellipsis' ||
-          aClass.includes('truncate') ||
-          aClass.includes('line-clamp');
-        if (!isTextTruncate) {
-          const aRect = ancestor.getBoundingClientRect();
-          const clipsX =
-            (aStyle.overflowX === 'hidden' || aStyle.overflowX === 'clip') &&
-            (rect.left < aRect.left - 1 || rect.right > aRect.right + 1);
-          const clipsY =
-            (aStyle.overflowY === 'hidden' || aStyle.overflowY === 'clip') &&
-            (rect.top < aRect.top - 1 || rect.bottom > aRect.bottom + 1);
-          if (clipsX || clipsY) {
-            violations.push({
-              category: 'clipped-control',
-              severity: 'error',
-              selector,
-              message: `Interactive control is clipped by ancestor ${buildSelector(ancestor)} (${clipsX ? 'horizontal' : 'vertical'} overflow: ${clipsX ? aStyle.overflowX : aStyle.overflowY})`,
-            });
-            break;
-          }
-        }
-        ancestor = ancestor.parentElement;
-      }
     }
 
     if (viewportWidth < 768) {

@@ -97,6 +97,74 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
         return;
       }
 
+      if (req.url === '/scrollable-board') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scrollable Board</title>
+    <style>
+      body { margin: 0; background: #0f172a; color: #f8fafc; font-family: sans-serif; }
+      .workspace-canvas { width: 100%; height: 400px; overflow: hidden; display: flex; flex-direction: column; }
+      .vertical-scroller { flex: 1; min-height: 0; overflow-y: auto; }
+      .board-scroller { display: flex; gap: 12px; width: 100%; overflow-x: auto; overflow-y: hidden; box-sizing: border-box; padding: 8px; }
+      .column { flex: 0 0 280px; background: #1e293b; padding: 12px; box-sizing: border-box; }
+      .btn { min-width: 40px; min-height: 40px; background: #047857; color: #ffffff; border: none; padding: 8px 12px; }
+      .below-fold { margin-top: 600px; padding: 12px; }
+    </style>
+  </head>
+  <body>
+    <main class="workspace-canvas" data-testid="workspace-canvas">
+      <h1 style="margin: 8px; font-size: 16px;">Board</h1>
+      <div class="vertical-scroller">
+        <div class="board-scroller" data-testid="board-scroll-canvas">
+          <section class="column"><button type="button" class="btn" data-testid="col-1-btn">Col 1</button></section>
+          <section class="column"><button type="button" class="btn" data-testid="col-2-btn">Col 2</button></section>
+          <section class="column"><button type="button" class="btn" data-testid="col-3-btn">Col 3</button></section>
+          <section class="column"><button type="button" class="btn" data-testid="col-4-btn">Col 4</button></section>
+          <section class="column"><button type="button" class="btn" data-testid="col-5-btn">Col 5</button></section>
+        </div>
+        <div class="below-fold">
+          <button type="button" class="btn" data-testid="below-fold-btn">Below Fold</button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>`);
+        return;
+      }
+
+      if (req.url === '/clipped-scroller') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clipped Scroller</title>
+    <style>
+      body { margin: 0; background: #0f172a; color: #f8fafc; font-family: sans-serif; }
+      .workspace-canvas { width: 800px; overflow: hidden; }
+      .oversized-scroller { display: flex; gap: 12px; width: 1000px; overflow-x: auto; }
+      .column { flex: 0 0 600px; }
+      .btn { min-width: 40px; min-height: 40px; background: #047857; color: #ffffff; border: none; padding: 8px 12px; }
+    </style>
+  </head>
+  <body>
+    <main class="workspace-canvas" data-testid="workspace-canvas">
+      <h1 style="margin: 8px; font-size: 16px;">Clipped</h1>
+      <div class="oversized-scroller" data-testid="oversized-scroller">
+        <section class="column"><button type="button" class="btn" data-testid="scroller-cut-off-btn">Cut Off</button></section>
+        <section class="column"><button type="button" class="btn" data-testid="scroller-cut-off-btn-2">Also Cut Off</button></section>
+      </div>
+    </main>
+  </body>
+</html>`);
+        return;
+      }
+
       res.writeHead(404);
       res.end('Not Found');
     });
@@ -269,6 +337,26 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
     expect(formatted).not.toContain('[data-testid="sr-only-v3"]');
     expect(formatted).not.toContain('[data-testid="sr-only-v4"]');
     expect(formatted).toContain('[data-testid="broken-img"]');
+  }, 60000);
+
+  it('allows reachable controls inside horizontal/vertical scrollers within overflow-hidden canvases while still flagging clipped scrollers', async () => {
+    const report = await runAudit({
+      url: baseUrl,
+      routes: ['/scrollable-board', '/clipped-scroller'],
+      viewports: parseViewports('desktop:1280x800'),
+    });
+
+    const boardResult = report.results.find((r) => r.route === '/scrollable-board');
+    expect(boardResult?.passed).toBe(true);
+    expect(boardResult?.violations).toEqual([]);
+
+    const clippedResult = report.results.find((r) => r.route === '/clipped-scroller');
+    expect(clippedResult?.passed).toBe(false);
+    expect(
+      clippedResult?.violations.some(
+        (v) => v.category === 'clipped-control' && v.selector.includes('scroller-cut-off-btn')
+      )
+    ).toBe(true);
   }, 60000);
 
   it('executes compiled dist/audit/cli.js bin returning exit code 0 on pass and 1 on fail', async () => {
