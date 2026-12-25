@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AchievementEvaluator } from '../evaluator';
-import type { AchievementDefinition } from '../schemas';
+import type { AchievementDefinition, StreakCriteria } from '../schemas';
 
 const SAMPLE_DEFS: AchievementDefinition[] = [
   {
@@ -166,7 +166,6 @@ describe('AchievementEvaluator', () => {
   it('evaluates compound event-scoped rules without false cross-tick triggers', () => {
     const evaluator = new AchievementEvaluator(SAMPLE_DEFS);
 
-    // Separate ticks must NOT combine for event-scoped `all`
     expect(
       evaluator.recordTelemetry({ metric: 'stage_id', value: 3, timestamp: 10 })
     ).toHaveLength(0);
@@ -175,7 +174,6 @@ describe('AchievementEvaluator', () => {
     ).toHaveLength(0);
     expect(evaluator.isUnlocked('fire_finger:flawless_stage3')).toBe(false);
 
-    // Combined in the same event unlocks cleanly
     const unlocked = evaluator.recordTelemetry({
       metric: 'stage_clear',
       value: 1,
@@ -185,17 +183,116 @@ describe('AchievementEvaluator', () => {
     expect(unlocked.map((u) => u.achievementId)).toEqual(['fire_finger:flawless_stage3']);
   });
 
-  it('supports exportState, hydrateState, and reset', () => {
+  it('isolates definitions and cumulative counters by appId', () => {
+    const multiAppDefs: AchievementDefinition[] = [
+      {
+        id: 'app_a:first_clear',
+        appId: 'app_a',
+        name: 'App A First Clear',
+        description: 'Clear 1 stage in App A.',
+        category: 'mastery',
+        points: 10,
+        criteria: { type: 'cumulative', metric: 'stage_cleared', operator: 'gte', targetValue: 1 },
+      },
+      {
+        id: 'app_b:first_clear',
+        appId: 'app_b',
+        name: 'App B First Clear',
+        description: 'Clear 1 stage in App B.',
+        category: 'mastery',
+        points: 10,
+        criteria: { type: 'cumulative', metric: 'stage_cleared', operator: 'gte', targetValue: 1 },
+      },
+    ];
+    const evaluator = new AchievementEvaluator(multiAppDefs);
+
+    const unlockedA = evaluator.recordTelemetry({
+      appId: 'app_a',
+      metric: 'stage_cleared',
+      value: 1,
+      timestamp: 100,
+    });
+    expect(unlockedA.map((u) => u.achievementId)).toEqual(['app_a:first_clear']);
+    expect(evaluator.isUnlocked('app_b:first_clear')).toBe(false);
+    expect(evaluator.getMetricValue('stage_cleared', 'app_a')).toBe(1);
+    expect(evaluator.getMetricValue('stage_cleared', 'app_b')).toBe(0);
+  });
+
+  it('does not double-count shared StreakCriteria object references', () => {
+    const sharedStreak: StreakCriteria = {
+      type: 'streak',
+      metric: 'clean_run',
+      operator: 'eq',
+      targetValue: 1,
+      streakCount: 2,
+      resetOnFail: true,
+    };
+    const defs: AchievementDefinition[] = [
+      {
+        id: 'game:streak_plain',
+        appId: 'game',
+        name: 'Plain Streak',
+        description: 'Two clean runs in a row.',
+        category: 'survival',
+        points: 50,
+        criteria: sharedStreak,
+      },
+      {
+        id: 'game:streak_bonus',
+        appId: 'game',
+        name: 'Bonus Streak',
+        description: 'Two clean runs in a row with bonus.',
+        category: 'survival',
+        points: 75,
+        criteria: {
+          type: 'all',
+          rules: [
+            sharedStreak,
+            { type: 'threshold', metric: 'bonus', operator: 'eq', targetValue: 1 },
+          ],
+        },
+      },
+    ];
+
+    const evaluator = new AchievementEvaluator(defs);
+    // Single clean run must NOT increment shared streak twice
+    const tick1 = evaluator.recordTelemetry({
+      appId: 'game',
+      metric: 'clean_run',
+      value: 1,
+      timestamp: 1,
+      metrics: { bonus: 1 },
+    });
+    expect(tick1).toHaveLength(0);
+
+    // Second clean run unlocks both cleanly
+    const tick2 = evaluator.recordTelemetry({
+      appId: 'game',
+      metric: 'clean_run',
+      value: 1,
+      timestamp: 2,
+      metrics: { bonus: 1 },
+    });
+    expect(tick2.map((u) => u.achievementId).sort()).toEqual([
+      'game:streak_bonus',
+      'game:streak_plain',
+    ]);
+  });
+
+  it('supports exportState, hydrateState (including bare legacy metric keys), and reset', () => {
     const source = new AchievementEvaluator(SAMPLE_DEFS);
     source.recordTelemetry({ metric: 'stage_1_cleared', value: 1, timestamp: 100 });
     source.recordTelemetry({ metric: 'stages_cleared', value: 2, timestamp: 200 });
 
     const snapshot = source.exportState();
     const restored = new AchievementEvaluator(SAMPLE_DEFS);
-    restored.hydrateState(snapshot);
+    restored.hydrateState({
+      ...snapshot,
+      metrics: { stages_cleared: 3 },
+    });
 
     expect(restored.isUnlocked('fire_finger:first_burn')).toBe(true);
-    expect(restored.getMetricValue('stages_cleared')).toBe(2);
+    expect(restored.getMetricValue('stages_cleared')).toBe(3);
 
     restored.reset();
     expect(restored.isUnlocked('fire_finger:first_burn')).toBe(false);

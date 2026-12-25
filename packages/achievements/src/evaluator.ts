@@ -1,86 +1,37 @@
 import {
-  AchievementCriteria,
   AchievementDefinition,
   AchievementTelemetryEvent,
   AchievementUnlockEvent,
-  ComparisonOperator,
-  StreakCriteria,
   TrackerState,
 } from './schemas';
+import {
+  APP_METRIC_SEP,
+  CompiledCriteria,
+  CompiledDefinition,
+  compareValue,
+  compileCriteria,
+  getEventMetricValue,
+  scopedKey,
+} from './compiler';
 
 const EMPTY_UNLOCKS: readonly AchievementUnlockEvent[] = Object.freeze([]);
 
-function compareValue(
-  actual: number,
-  operator: ComparisonOperator,
-  target: number
-): boolean {
-  switch (operator) {
-    case 'eq':
-      return actual === target;
-    case 'gte':
-      return actual >= target;
-    case 'lte':
-      return actual <= target;
-  }
-}
-
-function collectMetrics(
-  criteria: AchievementCriteria,
-  outMetrics: Set<string>,
-  streakKeyMap: Map<StreakCriteria, string>,
-  defId: string,
-  streakCounter: { next: number }
-): void {
-  switch (criteria.type) {
-    case 'threshold':
-    case 'cumulative':
-      outMetrics.add(criteria.metric);
-      break;
-    case 'streak': {
-      outMetrics.add(criteria.metric);
-      const key = `${defId}#s${streakCounter.next++}`;
-      streakKeyMap.set(criteria, key);
-      break;
-    }
-    case 'all':
-    case 'any':
-      for (let i = 0; i < criteria.rules.length; i++) {
-        collectMetrics(criteria.rules[i], outMetrics, streakKeyMap, defId, streakCounter);
-      }
-      break;
-  }
-}
-
-function getEventMetricValue(
-  event: AchievementTelemetryEvent,
-  metric: string
-): number | undefined {
-  if (event.metric === metric) {
-    return event.value;
-  }
-  const extra = event.metrics;
-  if (extra !== undefined && Object.prototype.hasOwnProperty.call(extra, metric)) {
-    return extra[metric];
-  }
-  return undefined;
-}
-
 /**
  * Deterministic, front-end-agnostic in-memory progression evaluator.
- * Pre-indexes achievement criteria by metric name so steady-state ticks
- * that produce no unlocks return a shared frozen empty array with zero
- * heap allocations.
+ * Scopes definitions and cumulative counters by `appId` and compiles
+ * per-definition streak occurrences to avoid shared mutable state.
  */
 export class AchievementEvaluator {
   private readonly definitionsById = new Map<string, AchievementDefinition>();
-  private readonly definitionsByMetric = new Map<string, AchievementDefinition[]>();
-  private readonly streakKeys = new Map<StreakCriteria, string>();
+  private readonly definitionsByAppMetric = new Map<string, CompiledDefinition[]>();
+  private readonly registeredAppIds: string[] = [];
+  private readonly registeredAppIdSet = new Set<string>();
   private readonly cumulativeMetrics = new Map<string, number>();
   private readonly streaks = new Map<string, number>();
   private readonly unlockedIds = new Set<string>();
   private readonly lastEvaluatedGen = new Map<string, number>();
   private evalGeneration = 0;
+  private stateVersion = 0;
   private updatedAt = 0;
 
   constructor(definitions: readonly AchievementDefinition[]) {
@@ -91,22 +42,29 @@ export class AchievementEvaluator {
 
   private registerDefinition(definition: AchievementDefinition): void {
     this.definitionsById.set(definition.id, definition);
+    if (!this.registeredAppIdSet.has(definition.appId)) {
+      this.registeredAppIdSet.add(definition.appId);
+      this.registeredAppIds.push(definition.appId);
+    }
+
     const metrics = new Set<string>();
     const streakCounter = { next: 0 };
-    collectMetrics(
+    const compiled = compileCriteria(
       definition.criteria,
-      metrics,
-      this.streakKeys,
       definition.id,
+      metrics,
       streakCounter
     );
+    const entry: CompiledDefinition = { definition, compiled };
+
     metrics.forEach((metric) => {
-      let bucket = this.definitionsByMetric.get(metric);
+      const key = scopedKey(definition.appId, metric);
+      let bucket = this.definitionsByAppMetric.get(key);
       if (!bucket) {
         bucket = [];
-        this.definitionsByMetric.set(metric, bucket);
+        this.definitionsByAppMetric.set(key, bucket);
       }
-      bucket.push(definition);
+      bucket.push(entry);
     });
   }
 
@@ -116,51 +74,98 @@ export class AchievementEvaluator {
     const gen = ++this.evalGeneration;
     this.updatedAt = event.timestamp;
 
-    // 1. Update cumulative accumulators
-    const primaryPrev = this.cumulativeMetrics.get(event.metric) ?? 0;
-    this.cumulativeMetrics.set(event.metric, primaryPrev + event.value);
+    const targetAppIds = this.resolveTargetAppIds(event.appId);
+    if (targetAppIds.length === 0) {
+      return EMPTY_UNLOCKS;
+    }
 
+    let stateChanged = false;
     const extra = event.metrics;
-    if (extra !== undefined) {
-      for (const key in extra) {
-        if (Object.prototype.hasOwnProperty.call(extra, key)) {
-          const prev = this.cumulativeMetrics.get(key) ?? 0;
-          this.cumulativeMetrics.set(key, prev + extra[key]);
+
+    // 1. Update app-scoped cumulative accumulators
+    for (let a = 0; a < targetAppIds.length; a++) {
+      const appId = targetAppIds[a];
+      const primaryKey = scopedKey(appId, event.metric);
+      const primaryPrev = this.cumulativeMetrics.get(primaryKey) ?? 0;
+      const primaryNext = primaryPrev + event.value;
+      if (primaryNext !== primaryPrev) {
+        this.cumulativeMetrics.set(primaryKey, primaryNext);
+        stateChanged = true;
+      }
+
+      if (extra !== undefined) {
+        for (const key in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, key)) {
+            const metricKey = scopedKey(appId, key);
+            const prev = this.cumulativeMetrics.get(metricKey) ?? 0;
+            const next = prev + extra[key];
+            if (next !== prev) {
+              this.cumulativeMetrics.set(metricKey, next);
+              stateChanged = true;
+            }
+          }
         }
       }
     }
 
-    // 2. Evaluate candidate definitions indexed by primary and extra metrics
+    // 2. Evaluate candidate definitions scoped to target app(s)
     let unlocks: AchievementUnlockEvent[] | null = null;
-    unlocks = this.evaluateBucket(event.metric, event, gen, unlocks);
+    for (let a = 0; a < targetAppIds.length; a++) {
+      const appId = targetAppIds[a];
+      const evalPrimary = this.evaluateBucket(
+        appId,
+        event.metric,
+        event,
+        gen,
+        unlocks
+      );
+      unlocks = evalPrimary.unlocks;
+      if (evalPrimary.stateChanged) stateChanged = true;
 
-    if (extra !== undefined) {
-      for (const key in extra) {
-        if (
-          Object.prototype.hasOwnProperty.call(extra, key) &&
-          key !== event.metric
-        ) {
-          unlocks = this.evaluateBucket(key, event, gen, unlocks);
+      if (extra !== undefined) {
+        for (const key in extra) {
+          if (
+            Object.prototype.hasOwnProperty.call(extra, key) &&
+            key !== event.metric
+          ) {
+            const evalExtra = this.evaluateBucket(appId, key, event, gen, unlocks);
+            unlocks = evalExtra.unlocks;
+            if (evalExtra.stateChanged) stateChanged = true;
+          }
         }
       }
+    }
+
+    if (stateChanged || unlocks !== null) {
+      this.stateVersion += 1;
     }
 
     return unlocks ?? EMPTY_UNLOCKS;
   }
 
+  private resolveTargetAppIds(eventAppId?: string): readonly string[] {
+    if (eventAppId !== undefined) {
+      return this.registeredAppIdSet.has(eventAppId) ? [eventAppId] : [];
+    }
+    return this.registeredAppIds;
+  }
+
   private evaluateBucket(
+    appId: string,
     metric: string,
     event: AchievementTelemetryEvent,
     gen: number,
     unlocks: AchievementUnlockEvent[] | null
-  ): AchievementUnlockEvent[] | null {
-    const bucket = this.definitionsByMetric.get(metric);
+  ): { unlocks: AchievementUnlockEvent[] | null; stateChanged: boolean } {
+    const bucket = this.definitionsByAppMetric.get(scopedKey(appId, metric));
     if (bucket === undefined) {
-      return unlocks;
+      return { unlocks, stateChanged: false };
     }
 
+    let stateChanged = false;
     for (let i = 0; i < bucket.length; i++) {
-      const def = bucket[i];
+      const entry = bucket[i];
+      const def = entry.definition;
       if (this.unlockedIds.has(def.id)) {
         continue;
       }
@@ -169,8 +174,14 @@ export class AchievementEvaluator {
       }
       this.lastEvaluatedGen.set(def.id, gen);
 
-      if (this.evaluateCriteria(def.criteria, event)) {
+      const outcome = this.evaluateCriteria(entry.compiled, appId, event);
+      if (outcome.streakChanged) {
+        stateChanged = true;
+      }
+
+      if (outcome.matched) {
         this.unlockedIds.add(def.id);
+        stateChanged = true;
         if (unlocks === null) {
           unlocks = [];
         }
@@ -193,67 +204,83 @@ export class AchievementEvaluator {
       }
     }
 
-    return unlocks;
+    return { unlocks, stateChanged };
   }
 
   private evaluateCriteria(
-    criteria: AchievementCriteria,
+    criteria: CompiledCriteria,
+    appId: string,
     event: AchievementTelemetryEvent
-  ): boolean {
+  ): { matched: boolean; streakChanged: boolean } {
     switch (criteria.type) {
       case 'threshold': {
         if (criteria.scope === 'cumulative') {
-          const total = this.cumulativeMetrics.get(criteria.metric) ?? 0;
-          return compareValue(total, criteria.operator, criteria.targetValue);
+          const total =
+            this.cumulativeMetrics.get(scopedKey(appId, criteria.metric)) ?? 0;
+          return {
+            matched: compareValue(total, criteria.operator, criteria.targetValue),
+            streakChanged: false,
+          };
         }
         const current = getEventMetricValue(event, criteria.metric);
         if (current === undefined) {
-          return false;
+          return { matched: false, streakChanged: false };
         }
-        return compareValue(current, criteria.operator, criteria.targetValue);
+        return {
+          matched: compareValue(current, criteria.operator, criteria.targetValue),
+          streakChanged: false,
+        };
       }
       case 'cumulative': {
-        const total = this.cumulativeMetrics.get(criteria.metric) ?? 0;
-        return compareValue(total, criteria.operator, criteria.targetValue);
+        const total =
+          this.cumulativeMetrics.get(scopedKey(appId, criteria.metric)) ?? 0;
+        return {
+          matched: compareValue(total, criteria.operator, criteria.targetValue),
+          streakChanged: false,
+        };
       }
       case 'streak': {
-        const key = this.streakKeys.get(criteria);
-        if (key === undefined) {
-          return false;
-        }
         const currentVal = getEventMetricValue(event, criteria.metric);
-        let streakCount = this.streaks.get(key) ?? 0;
+        let streakCount = this.streaks.get(criteria.streakKey) ?? 0;
+        let streakChanged = false;
         if (currentVal !== undefined) {
           if (compareValue(currentVal, criteria.operator, criteria.targetValue)) {
             streakCount += 1;
-            this.streaks.set(key, streakCount);
-          } else if (criteria.resetOnFail !== false) {
+            this.streaks.set(criteria.streakKey, streakCount);
+            streakChanged = true;
+          } else if (criteria.resetOnFail && streakCount !== 0) {
             streakCount = 0;
-            this.streaks.set(key, 0);
+            this.streaks.set(criteria.streakKey, 0);
+            streakChanged = true;
           }
         }
-        return streakCount >= criteria.streakCount;
+        return { matched: streakCount >= criteria.streakCount, streakChanged };
       }
       case 'all': {
         let allMet = true;
+        let streakChanged = false;
         for (let i = 0; i < criteria.rules.length; i++) {
-          // Do not short-circuit so streak counters on later rules stay accurate.
-          if (!this.evaluateCriteria(criteria.rules[i], event)) {
-            allMet = false;
-          }
+          const res = this.evaluateCriteria(criteria.rules[i], appId, event);
+          if (res.streakChanged) streakChanged = true;
+          if (!res.matched) allMet = false;
         }
-        return allMet;
+        return { matched: allMet, streakChanged };
       }
       case 'any': {
         let anyMet = false;
+        let streakChanged = false;
         for (let i = 0; i < criteria.rules.length; i++) {
-          if (this.evaluateCriteria(criteria.rules[i], event)) {
-            anyMet = true;
-          }
+          const res = this.evaluateCriteria(criteria.rules[i], appId, event);
+          if (res.streakChanged) streakChanged = true;
+          if (res.matched) anyMet = true;
         }
-        return anyMet;
+        return { matched: anyMet, streakChanged };
       }
     }
+  }
+
+  getStateVersion(): number {
+    return this.stateVersion;
   }
 
   isUnlocked(achievementId: string): boolean {
@@ -268,7 +295,15 @@ export class AchievementEvaluator {
     return Array.from(this.definitionsById.values());
   }
 
-  getMetricValue(metric: string): number {
+  getMetricValue(metric: string, appId?: string): number {
+    if (appId !== undefined) {
+      return this.cumulativeMetrics.get(scopedKey(appId, metric)) ?? 0;
+    }
+    if (this.registeredAppIds.length === 1) {
+      return (
+        this.cumulativeMetrics.get(scopedKey(this.registeredAppIds[0], metric)) ?? 0
+      );
+    }
     return this.cumulativeMetrics.get(metric) ?? 0;
   }
 
@@ -296,14 +331,21 @@ export class AchievementEvaluator {
       this.unlockedIds.add(state.unlockedIds[i]);
     }
     this.cumulativeMetrics.clear();
+    const singleApp =
+      this.registeredAppIds.length === 1 ? this.registeredAppIds[0] : null;
     for (const key of Object.keys(state.metrics)) {
-      this.cumulativeMetrics.set(key, state.metrics[key]);
+      const normalizedKey =
+        singleApp !== null && !key.includes(APP_METRIC_SEP)
+          ? scopedKey(singleApp, key)
+          : key;
+      this.cumulativeMetrics.set(normalizedKey, state.metrics[key]);
     }
     this.streaks.clear();
     for (const key of Object.keys(state.streaks)) {
       this.streaks.set(key, state.streaks[key]);
     }
     this.updatedAt = state.updatedAt;
+    this.stateVersion += 1;
   }
 
   reset(): void {
@@ -313,5 +355,6 @@ export class AchievementEvaluator {
     this.lastEvaluatedGen.clear();
     this.evalGeneration = 0;
     this.updatedAt = 0;
+    this.stateVersion += 1;
   }
 }

@@ -31,6 +31,8 @@ export interface AchievementTrackerOptions {
 /**
  * High-level facade composing `AchievementEvaluator`, an optional storage
  * adapter, and an optional offline-first sync adapter with typed event hooks.
+ * Serializes and coalesces storage writes and preserves pending unlocks even
+ * when opened without a sync adapter.
  */
 export class AchievementTracker {
   private readonly evaluator: AchievementEvaluator;
@@ -47,6 +49,14 @@ export class AchievementTracker {
     error: new Set(),
   };
 
+  private preservedPendingUnlocks: AchievementUnlockEvent[] = [];
+  private preservedPendingIds = new Set<string>();
+  private writeChain: Promise<void> = Promise.resolve();
+  private persistDirty = false;
+  private drainScheduled = false;
+  private isFlushing = false;
+  private followUpAutoFlush = false;
+
   constructor(options: AchievementTrackerOptions) {
     this.evaluator = new AchievementEvaluator(options.definitions);
     this.storage = options.storage ?? new MemoryStorageAdapter();
@@ -55,13 +65,21 @@ export class AchievementTracker {
   }
 
   async init(): Promise<void> {
-    const saved = await this.storage.loadState();
-    if (saved !== null) {
-      this.evaluator.hydrateState(saved);
-      if (this.sync !== undefined) {
-        this.sync.hydrateQueue(saved.pendingUnlocks);
+    const task = this.writeChain.then(async () => {
+      const saved = await this.storage.loadState();
+      if (saved !== null) {
+        this.evaluator.hydrateState(saved);
+        if (this.sync !== undefined) {
+          this.sync.hydrateQueue(saved.pendingUnlocks);
+          this.preservedPendingUnlocks = [];
+          this.preservedPendingIds.clear();
+        } else {
+          this.hydratePreservedPending(saved.pendingUnlocks);
+        }
       }
-    }
+    });
+    this.writeChain = task.catch(() => {});
+    return task;
   }
 
   on<K extends TrackerEventName>(
@@ -82,8 +100,12 @@ export class AchievementTracker {
   recordTelemetry(
     event: AchievementTelemetryEvent
   ): readonly AchievementUnlockEvent[] {
+    const prevVersion = this.evaluator.getStateVersion();
     const unlocks = this.evaluator.recordTelemetry(event);
-    if (unlocks.length === 0) {
+    const changed =
+      this.evaluator.getStateVersion() !== prevVersion || unlocks.length > 0;
+
+    if (!changed) {
       return unlocks;
     }
 
@@ -91,41 +113,79 @@ export class AchievementTracker {
       const unlock = unlocks[i];
       if (this.sync !== undefined) {
         this.sync.enqueueUnlock(unlock);
+      } else {
+        this.enqueuePreservedPending(unlock);
       }
       this.emit('unlock', unlock);
     }
 
-    void this.persistState();
+    this.schedulePersist();
 
-    if (this.autoFlush && this.sync !== undefined) {
-      void this.flushSync();
+    if (this.autoFlush && this.sync !== undefined && unlocks.length > 0) {
+      if (this.isFlushing) {
+        this.followUpAutoFlush = true;
+      } else {
+        void this.flushSync();
+      }
     }
 
     return unlocks;
   }
 
-  async persistState(): Promise<void> {
-    try {
-      const pending = this.sync !== undefined ? this.sync.getPendingQueue() : [];
-      await this.storage.saveState(this.evaluator.exportState(pending));
-    } catch (err) {
-      this.emit('error', err);
+  private schedulePersist(): void {
+    this.persistDirty = true;
+    if (this.drainScheduled) {
+      return;
     }
+    this.drainScheduled = true;
+    const task = this.writeChain.then(() => this.drainPersistLoop());
+    this.writeChain = task.catch(() => {});
+  }
+
+  private async drainPersistLoop(): Promise<void> {
+    this.drainScheduled = false;
+    while (this.persistDirty) {
+      this.persistDirty = false;
+      try {
+        const pending = this.getPendingUnlocks();
+        await this.storage.saveState(this.evaluator.exportState(pending));
+      } catch (err) {
+        this.emit('error', err);
+      }
+    }
+  }
+
+  async persistState(): Promise<void> {
+    this.schedulePersist();
+    await this.writeChain;
+  }
+
+  async waitForIdle(): Promise<void> {
+    await this.writeChain;
   }
 
   async flushSync(): Promise<FlushResult> {
     if (this.sync === undefined) {
-      return { attempted: 0, synced: 0, failed: 0, remaining: 0, batches: 0 };
+      const remaining = this.preservedPendingUnlocks.length;
+      return { attempted: 0, synced: 0, failed: 0, remaining, batches: 0 };
     }
-    try {
+
+    if (this.isFlushing) {
+      this.followUpAutoFlush = true;
       const result = await this.sync.flushQueue();
+      return result;
+    }
+
+    this.isFlushing = true;
+    let result: FlushResult;
+    try {
+      result = await this.sync.flushQueue();
       await this.persistState();
       this.emit('sync', result);
-      return result;
     } catch (err) {
       this.emit('error', err);
       const pending = this.sync.getPendingQueue();
-      return {
+      result = {
         attempted: pending.length,
         synced: 0,
         failed: pending.length,
@@ -133,7 +193,20 @@ export class AchievementTracker {
         batches: 0,
         error: err,
       };
+    } finally {
+      this.isFlushing = false;
     }
+
+    if (this.followUpAutoFlush) {
+      this.followUpAutoFlush = false;
+      // Only trigger a follow-up flush when the previous flush had no failures,
+      // avoiding tight retry loops while offline or experiencing server errors.
+      if (result.failed === 0 && this.getPendingSyncCount() > 0) {
+        void this.flushSync();
+      }
+    }
+
+    return result;
   }
 
   isUnlocked(achievementId: string): boolean {
@@ -145,7 +218,7 @@ export class AchievementTracker {
   }
 
   getPendingSyncCount(): number {
-    return this.sync !== undefined ? this.sync.getPendingQueue().length : 0;
+    return this.getPendingUnlocks().length;
   }
 
   getDefinitions(): AchievementDefinition[] {
@@ -153,15 +226,46 @@ export class AchievementTracker {
   }
 
   async reset(): Promise<void> {
-    this.evaluator.reset();
-    if (this.sync !== undefined) {
-      this.sync.hydrateQueue([]);
+    this.persistDirty = false;
+    this.followUpAutoFlush = false;
+    const task = this.writeChain.then(async () => {
+      this.persistDirty = false;
+      this.evaluator.reset();
+      this.preservedPendingUnlocks = [];
+      this.preservedPendingIds.clear();
+      if (this.sync !== undefined) {
+        this.sync.hydrateQueue([]);
+      }
+      if (typeof this.storage.clearState === 'function') {
+        await this.storage.clearState();
+      } else {
+        await this.storage.saveState(this.evaluator.exportState([]));
+      }
+    });
+    this.writeChain = task.catch(() => {});
+    return task;
+  }
+
+  private getPendingUnlocks(): AchievementUnlockEvent[] {
+    return this.sync !== undefined
+      ? this.sync.getPendingQueue()
+      : this.preservedPendingUnlocks.slice();
+  }
+
+  private hydratePreservedPending(unlocks: readonly AchievementUnlockEvent[]): void {
+    this.preservedPendingUnlocks = [];
+    this.preservedPendingIds.clear();
+    for (let i = 0; i < unlocks.length; i++) {
+      this.enqueuePreservedPending(unlocks[i]);
     }
-    if (typeof this.storage.clearState === 'function') {
-      await this.storage.clearState();
-    } else {
-      await this.storage.saveState(this.evaluator.exportState([]));
+  }
+
+  private enqueuePreservedPending(unlock: AchievementUnlockEvent): void {
+    if (this.preservedPendingIds.has(unlock.achievementId)) {
+      return;
     }
+    this.preservedPendingIds.add(unlock.achievementId);
+    this.preservedPendingUnlocks.push(unlock);
   }
 
   private emit<K extends TrackerEventName>(

@@ -149,7 +149,7 @@ export class BatchHttpSyncAdapter implements IAchievementSyncAdapter {
     const result: FlushResult = {
       attempted,
       synced,
-      failed: this.queue.length > 0 ? Math.max(failed, this.queue.length) : 0,
+      failed,
       remaining: this.queue.length,
       batches,
     };
