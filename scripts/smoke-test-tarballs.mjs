@@ -67,6 +67,7 @@ try {
   packAndExtract('packages/cadence', '@digitalcanopy', 'cadence');
   packAndExtract('packages/health', '@digitalcanopy', 'health');
   packAndExtract('packages/security', '@digitalcanopy', 'security');
+  packAndExtract('packages/sso', '@digitalcanopy', 'sso');
 
   const consumerCjs = path.join(tmpDir, 'consumer.cjs');
   fs.writeFileSync(consumerCjs, '');
@@ -160,6 +161,11 @@ try {
     import * as securityEnv from '@digitalcanopy/security/env';
     import * as securitySecrets from '@digitalcanopy/security/secrets';
     import * as securityScan from '@digitalcanopy/security/scan';
+    import * as ssoRoot from '@digitalcanopy/sso';
+    import * as ssoHash from '@digitalcanopy/sso/hash';
+    import * as ssoOtp from '@digitalcanopy/sso/otp';
+    import * as ssoCookies from '@digitalcanopy/sso/cookies';
+    import * as ssoRoles from '@digitalcanopy/sso/roles';
 
     const defaultClientKey = Symbol.for('@digitalcanopy/links/defaultClient');
     delete globalThis[defaultClientKey];
@@ -208,6 +214,12 @@ try {
     assert.equal(typeof securityEnv.auditPublicEnv, 'function');
     assert.equal(typeof securitySecrets.scanTextForExposedSecrets, 'function');
     assert.equal(typeof securityScan.scanPathsForExposedSecrets, 'function');
+
+    assert.equal(typeof ssoRoot.hashAccessCode, 'function');
+    assert.equal(typeof ssoHash.verifyAccessCode, 'function');
+    assert.equal(typeof ssoOtp.createOtpChallenge, 'function');
+    assert.equal(typeof ssoCookies.buildSessionCookieOptions, 'function');
+    assert.equal(typeof ssoRoles.assertRole, 'function');
   `;
   const consumerMjs = path.join(tmpDir, 'consumer.mjs');
   fs.writeFileSync(consumerMjs, esmScript);
@@ -244,6 +256,20 @@ try {
   assert.equal(typeof securityRoot.createSunshadeCspDirectives, 'function');
   assert.equal(typeof securityNext.createNextSecurityHeaders, 'function');
 
+  // Verify CJS @digitalcanopy/sso root and ./roles share RoleAuthorizationError identity
+  const ssoRootCjs = requireFromTmp('@digitalcanopy/sso');
+  const ssoRolesCjs = requireFromTmp('@digitalcanopy/sso/roles');
+  let caughtRoleError = null;
+  try {
+    ssoRolesCjs.assertRole({ role: 'delegate' }, ['primary_executive', 'admin']);
+  } catch (err) {
+    caughtRoleError = err;
+  }
+  assert.ok(
+    caughtRoleError instanceof ssoRootCjs.RoleAuthorizationError,
+    'CJS @digitalcanopy/sso/roles assertRole must throw root RoleAuthorizationError'
+  );
+
   const securityScanFixture = path.join(tmpDir, 'security-scan-fixture');
   fs.mkdirSync(securityScanFixture, { recursive: true });
   fs.writeFileSync(path.join(securityScanFixture, 'clean.js'), 'console.log("clean");\n');
@@ -257,7 +283,7 @@ try {
   assert.equal(securityScanPayload.ok, true);
   assert.equal(securityScanPayload.findings.length, 0);
 
-  console.log('✓ @digitalcanopy/links, @digitalcanopy/cadence, @digitalcanopy/health & @digitalcanopy/security tarball smoke test passed (plain Node CJS + ESM + CLI)');
+  console.log('✓ @digitalcanopy/links, @digitalcanopy/cadence, @digitalcanopy/health, @digitalcanopy/security & @digitalcanopy/sso tarball smoke test passed (plain Node CJS + ESM + CLI)');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

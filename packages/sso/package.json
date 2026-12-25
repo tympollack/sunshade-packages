@@ -1,0 +1,71 @@
+{
+  "name": "@digitalcanopy/sso",
+  "version": "0.1.0",
+  "description": "Zero-trust Web Crypto authentication primitives for Node.js, Next.js, and Cloudflare Workers: SHA-256 access code hashing, CSPRNG OTP challenges, isolated-domain session cookies, and typed role guards",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    },
+    "./hash": {
+      "types": "./dist/hash.d.ts",
+      "import": "./dist/hash.mjs",
+      "require": "./dist/hash.js"
+    },
+    "./otp": {
+      "types": "./dist/otp.d.ts",
+      "import": "./dist/otp.mjs",
+      "require": "./dist/otp.js"
+    },
+    "./cookies": {
+      "types": "./dist/cookies.d.ts",
+      "import": "./dist/cookies.mjs",
+      "require": "./dist/cookies.js"
+    },
+    "./roles": {
+      "types": "./dist/roles.d.ts",
+      "import": "./dist/roles.mjs",
+      "require": "./dist/roles.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:boundaries": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.1",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  },
+  "keywords": [
+    "sunshade",
+    "digitalcanopy",
+    "sso",
+    "web-crypto",
+    "otp",
+    "cloudflare-workers",
+    "nextjs",
+    "auth"
+  ],
+  "author": "SunShade Systems",
+  "license": "MIT"
+}
