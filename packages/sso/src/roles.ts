@@ -4,7 +4,6 @@ export type SsoRole = (typeof SSO_ROLES)[number];
 
 export interface SsoSessionLike {
   role: string;
-  [key: string]: unknown;
 }
 
 const SSO_ROLE_SET = new Set<string>(SSO_ROLES);
