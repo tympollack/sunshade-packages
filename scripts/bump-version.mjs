@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
+import { readChangesets } from '@changesets/read';
+import { readConfig } from '@changesets/config';
+import { assembleReleasePlan } from '@changesets/assemble-release-plan';
+import { readPreState } from '@changesets/pre';
+import { getPackages } from '@manypkg/get-packages';
 
 const INCREMENT_RANK = new Map([
   ['none', 0],
@@ -39,42 +43,35 @@ if (selectedPackages.length === 0) {
   process.exit(1);
 }
 
-// Guard against pending changesets that conflict with the requested manual bump
-// or pull unrelated packages into a targeted release.
-function loadPendingReleasePlan() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunshade-changeset-status-'));
-  const statusOutPath = path.join(tmpDir, 'status.json');
-  try {
-    if (process.platform === 'win32') {
-      execFileSync('cmd.exe', ['/c', 'npx', 'changeset', 'status', `--output=${statusOutPath}`], {
-        stdio: 'pipe',
-      });
-    } else {
-      execFileSync('npx', ['changeset', 'status', `--output=${statusOutPath}`], {
-        stdio: 'pipe',
-      });
-    }
-    const raw = fs.readFileSync(statusOutPath, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    const stderr = err?.stderr ? String(err.stderr) : '';
-    const stdout = err?.stdout ? String(err.stdout) : '';
-    const detail = `${stderr}\n${stdout}`.trim();
-    // `changeset status` exits 0 when valid (including when zero changesets exist).
-    // If no output file was written, surface the error rather than bypassing the guard.
-    if (!fs.existsSync(statusOutPath)) {
-      console.error('Error: Failed to inspect pending Changesets release plan.');
-      if (detail) console.error(detail);
-      process.exit(1);
-    }
-    return JSON.parse(fs.readFileSync(statusOutPath, 'utf8'));
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+/**
+ * Assembles the pending Changesets release plan directly from disk without
+ * calling `changeset status` (which performs a Git diff against `baseBranch`
+ * and fails on `staging` checkouts lacking local `main` or when tracked
+ * package files are modified with zero pending changesets).
+ */
+async function loadPendingReleasePlan(cwd) {
+  const packages = await getPackages(cwd);
+  const configResult = await readConfig(cwd, packages);
+  if (!configResult.config || (configResult.errors && configResult.errors.length > 0)) {
+    const details = configResult.errors?.join('\n  - ') || 'Unknown Changesets config error';
+    throw new Error(`Invalid Changesets configuration:\n  - ${details}`);
   }
+  const preState = await readPreState(cwd);
+  const changesets = await readChangesets(cwd);
+  return assembleReleasePlan(changesets, packages, configResult.config, preState);
+}
+
+let plan;
+try {
+  plan = await loadPendingReleasePlan(process.cwd());
+} catch (err) {
+  console.error(
+    `Error: Failed to assemble pending Changesets release plan: ${err instanceof Error ? err.message : String(err)}`
+  );
+  process.exit(1);
 }
 
 const requestedRank = INCREMENT_RANK.get(increment) ?? 0;
-const plan = loadPendingReleasePlan();
 const pendingReleases = Array.isArray(plan?.releases)
   ? plan.releases.filter((r) => r && r.type && r.type !== 'none')
   : [];
