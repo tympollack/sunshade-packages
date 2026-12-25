@@ -35,6 +35,7 @@ on:
           - '@digitalcanopy/reels-engine'
           - '@digitalcanopy/health'
           - '@digitalcanopy/security'
+          - '@digitalcanopy/sso'
       publish:
         description: 'Publish release to npm registry immediately'
         required: true
