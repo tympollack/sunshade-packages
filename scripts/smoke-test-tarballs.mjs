@@ -256,6 +256,20 @@ try {
   assert.equal(typeof securityRoot.createSunshadeCspDirectives, 'function');
   assert.equal(typeof securityNext.createNextSecurityHeaders, 'function');
 
+  // Verify CJS @digitalcanopy/sso root and ./roles share RoleAuthorizationError identity
+  const ssoRootCjs = requireFromTmp('@digitalcanopy/sso');
+  const ssoRolesCjs = requireFromTmp('@digitalcanopy/sso/roles');
+  let caughtRoleError = null;
+  try {
+    ssoRolesCjs.assertRole({ role: 'delegate' }, ['primary_executive', 'admin']);
+  } catch (err) {
+    caughtRoleError = err;
+  }
+  assert.ok(
+    caughtRoleError instanceof ssoRootCjs.RoleAuthorizationError,
+    'CJS @digitalcanopy/sso/roles assertRole must throw root RoleAuthorizationError'
+  );
+
   const securityScanFixture = path.join(tmpDir, 'security-scan-fixture');
   fs.mkdirSync(securityScanFixture, { recursive: true });
   fs.writeFileSync(path.join(securityScanFixture, 'clean.js'), 'console.log("clean");\n');
