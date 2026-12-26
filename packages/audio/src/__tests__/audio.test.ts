@@ -106,7 +106,9 @@ describe('@digitalcanopy/audio - AudioController & Soundscapes', () => {
     vi.stubGlobal('localStorage', storageMock);
     vi.stubGlobal('window', {
       localStorage: storageMock,
-      AudioContext: vi.fn(() => mockCtx),
+      AudioContext: vi.fn(function (this: unknown) {
+        return mockCtx;
+      }),
     });
   });
 
@@ -171,7 +173,9 @@ describe('@digitalcanopy/audio - AudioController & Soundscapes', () => {
         get localStorage() {
           throw new Error('Access denied');
         },
-        AudioContext: vi.fn(() => mockCtx),
+        AudioContext: vi.fn(function (this: unknown) {
+          return mockCtx;
+        }),
       });
 
       const controller = new AudioController({
