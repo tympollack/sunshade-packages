@@ -142,14 +142,14 @@ export const AchievementDefinitionSchema = z
     category: AchievementCategorySchema,
     points: z.number().int().min(0),
     criteria: AchievementCriteriaSchema,
-    metadata: z.record(z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .strict()
   .superRefine((def, ctx) => {
     const prefix = def.id.split(':')[0];
     if (prefix !== def.appId) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['id'],
         message: `Achievement ID prefix "${prefix}" must match appId "${def.appId}"`,
       });
@@ -174,9 +174,9 @@ export const AchievementTelemetryEventSchema = z
     value: FiniteNumberSchema,
     timestamp: FiniteNumberSchema.nonnegative(),
     appId: z.string().min(1).max(64).optional(),
-    metrics: z.record(FiniteNumberSchema).optional(),
-    tags: z.record(z.union([z.string(), z.number().finite(), z.boolean()])).optional(),
-    context: z.record(z.unknown()).optional(),
+    metrics: z.record(z.string(), FiniteNumberSchema).optional(),
+    tags: z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()])).optional(),
+    context: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -201,8 +201,8 @@ export const AchievementUnlockEventSchema = z
     category: AchievementCategorySchema,
     points: z.number().int().min(0),
     iconAsset: z.string().min(1).max(255).optional(),
-    unlockedAt: z.string().datetime(),
-    context: z.record(z.unknown()).optional(),
+    unlockedAt: z.iso.datetime(),
+    context: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -223,8 +223,8 @@ export interface AchievementUnlockEvent {
 export const TrackerStateSchema = z
   .object({
     unlockedIds: z.array(NamespacedAchievementIdSchema),
-    metrics: z.record(FiniteNumberSchema),
-    streaks: z.record(z.number().int().min(0)),
+    metrics: z.record(z.string(), FiniteNumberSchema),
+    streaks: z.record(z.string(), z.number().int().min(0)),
     pendingUnlocks: z.array(AchievementUnlockEventSchema),
     updatedAt: FiniteNumberSchema.nonnegative(),
   })
