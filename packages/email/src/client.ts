@@ -14,7 +14,6 @@ import {
   buildRenderOptions,
   buildRfc8058Headers,
   createDefaultLogger,
-  encodeEmailPathParam,
   extractErrorMessage,
   extractStatusCode,
   isContactAlreadyExistsError,
@@ -68,11 +67,10 @@ async function applyExistingContactOptOut(params: {
     );
   }
 
-  const pathEmail = encodeEmailPathParam(email);
   await withRateLimitRetry(
     async () => {
       const res = await updateContact.call(resend.contacts, {
-        email: pathEmail,
+        email,
         unsubscribed: true,
         ...(audienceId && !hasSegments ? { audienceId } : {}),
       });
@@ -103,12 +101,11 @@ async function enrollExistingContactInSegments(params: {
     );
   }
 
-  const pathEmail = encodeEmailPathParam(email);
   for (const segmentId of segmentIds) {
     await withRateLimitRetry(
       async () => {
         const res = await addSegment.call(resend.contacts.segments, {
-          email: pathEmail,
+          email,
           segmentId,
         });
         if (res.error) {
