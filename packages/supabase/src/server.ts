@@ -4,7 +4,11 @@ import {
   type CookieOptions,
   type CookieOptionsWithName,
 } from '@supabase/ssr';
-import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-js';
+import {
+  createClient as createSupabaseClient,
+  type SupabaseClient,
+  type SupabaseClientOptions,
+} from '@supabase/supabase-js';
 import {
   SSO_DOMAIN,
   isLocalHostname,
@@ -169,4 +173,41 @@ export function createServerClient<
     cookieOptions: defaultCookieOptions,
     cookies: wrappedCookies,
   });
+}
+
+export type CreateServiceClientOptions<SchemaName extends string = 'public'> =
+  SupabaseClientOptions<SchemaName>;
+
+/**
+ * Creates a stateless server-only Supabase client using a service-role key.
+ * Defaults `auth.persistSession` and `auth.autoRefreshToken` to `false`.
+ * NEVER import or call this from client components or browser bundles.
+ */
+export function createServiceClient<
+  Database = any,
+  SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> = 'public' extends keyof Omit<
+    Database,
+    '__InternalSupabase'
+  >
+    ? 'public'
+    : string & keyof Omit<Database, '__InternalSupabase'>,
+>(
+  supabaseUrl: string,
+  supabaseKey: string,
+  options?: CreateServiceClientOptions<SchemaName>
+): SupabaseClient<Database, SchemaName> {
+  if (!supabaseUrl || !supabaseKey) {
+    throw new Error(
+      '[digitalcanopy/supabase] Missing supabaseUrl or supabaseKey for createServiceClient'
+    );
+  }
+
+  return createSupabaseClient(supabaseUrl, supabaseKey, {
+    ...options,
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      ...options?.auth,
+    },
+  } as SupabaseClientOptions<any>) as unknown as SupabaseClient<Database, SchemaName>;
 }

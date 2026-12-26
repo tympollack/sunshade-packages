@@ -4,9 +4,11 @@ import { createBrowserClient } from './browser';
 export { createBrowserClient, parseDocumentCookies, type CreateBrowserClientOptions } from './browser';
 export {
   createServerClient,
+  createServiceClient,
   serializeSetCookie,
   applySetCookiesToHeaders,
   type CreateServerClientOptions,
+  type CreateServiceClientOptions,
   type HeadersLike,
 } from './server';
 export {

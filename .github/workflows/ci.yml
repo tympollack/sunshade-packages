@@ -46,3 +46,6 @@ jobs:
 
       - name: Smoke test packed SDK tarballs
         run: node scripts/smoke-test-tarballs.mjs
+
+      - name: Test manual bump-version guard
+        run: node scripts/test-bump-version.mjs
