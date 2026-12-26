@@ -43,16 +43,14 @@ function createMockResend(): {
   };
 }
 
-function createMockLogger(): EmailLogger & {
-  info: ReturnType<typeof vi.fn>;
-  warn: ReturnType<typeof vi.fn>;
-  error: ReturnType<typeof vi.fn>;
-} {
+type LoggerFn = (message: string, context?: Record<string, unknown>) => void;
+
+function createMockLogger() {
   return {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
+    debug: vi.fn<LoggerFn>(),
+    info: vi.fn<LoggerFn>(),
+    warn: vi.fn<LoggerFn>(),
+    error: vi.fn<LoggerFn>(),
   };
 }
 
