@@ -308,13 +308,6 @@ export function isRateLimitError(err: unknown): boolean {
   );
 }
 
-export function encodeEmailPathParam(email: string): string {
-  return email.replace(/[%?#\/\\\s<>"]/g, (ch) => {
-    const hex = Buffer.from(ch, 'utf8').toString('hex').toUpperCase();
-    return hex.replace(/../g, (byte) => `%${byte}`);
-  });
-}
-
 export function isContactAlreadyExistsError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const record = err as Record<string, unknown>;

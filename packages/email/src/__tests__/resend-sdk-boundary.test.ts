@@ -42,7 +42,7 @@ describe('Resend SDK URL path escaping boundary', () => {
     expect(res.alreadyExists).toBe(true);
     expect(requestedUrls).toHaveLength(2);
     const parsedSegmentUrl = new URL(requestedUrls[1]);
-    expect(parsedSegmentUrl.pathname).toBe('/contacts/sam%23alerts%3Fvip=1@example.com/segments/seg_vip');
+    expect(parsedSegmentUrl.pathname).toBe('/contacts/sam%23alerts%3Fvip%3D1%40example.com/segments/seg_vip');
     expect(parsedSegmentUrl.search).toBe('');
     expect(parsedSegmentUrl.hash).toBe('');
   });

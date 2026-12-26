@@ -49,7 +49,7 @@
     "test:boundaries": "vitest run"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.43.0",
+    "@supabase/supabase-js": "^2.120.1",
     "@supabase/ssr": "^0.12.0"
   },
   "devDependencies": {
