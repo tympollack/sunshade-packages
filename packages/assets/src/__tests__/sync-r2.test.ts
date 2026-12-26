@@ -5,7 +5,6 @@ import path from 'node:path';
 import {
   validateTaxonomyPath,
   runSync,
-  verifyCdnEndpoint,
 } from '../../../../scripts/sync-kenney-r2.mjs';
 
 describe('Cloudflare R2 Taxonomy Validation', () => {

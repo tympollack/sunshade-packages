@@ -455,9 +455,10 @@ describe('sunshade-ui-audit Authenticated Sessions & Route Identity', () => {
         '--viewports', 'desktop:1280x800',
         '--json',
       ]);
-    } catch (err: any) {
-      refusedCode = err.code ?? 1;
-      refusedStdout = err.stdout ?? '';
+    } catch (err) {
+      const execErr = err as { code?: number; stdout?: string };
+      refusedCode = execErr.code ?? 1;
+      refusedStdout = execErr.stdout ?? '';
     }
     expect(refusedCode).toBe(1);
     const refusedJson = JSON.parse(refusedStdout);

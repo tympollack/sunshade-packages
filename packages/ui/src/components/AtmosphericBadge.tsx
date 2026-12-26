@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, type ViewStyle, type TextStyle, type StyleProp } from 'react-native';
+import { View, Text, type ViewStyle, type TextStyle, type StyleProp } from 'react-native';
 import { cn } from '../utils/cn';
 
 export interface AtmosphericBadgeProps {
@@ -117,7 +117,7 @@ export function AtmosphericBadge({
   textStyle,
   testID,
   ...rest
-}: AtmosphericBadgeProps & { [key: string]: any }) {
+}: AtmosphericBadgeProps & { [key: string]: unknown }) {
   const v = variantConfig[variant] || variantConfig.core;
   const s = sizeConfig[size] || sizeConfig.md;
 
@@ -125,7 +125,6 @@ export function AtmosphericBadge({
     <View
       testID={testID}
       {...rest}
-      // @ts-ignore className support
       className={cn(
         'inline-flex flex-row items-center border backdrop-blur-sm',
         v.container,
@@ -150,7 +149,6 @@ export function AtmosphericBadge({
     >
       {statusDot && (
         <View
-          // @ts-ignore className support
           className={cn('rounded-full', v.dot, s.dot, pulse && 'animate-pulse')}
           style={{
             width: s.dotSize,
@@ -163,7 +161,6 @@ export function AtmosphericBadge({
       )}
       {icon && <View style={{ marginRight: 4 }}>{icon}</View>}
       <Text
-        // @ts-ignore className support
         className={cn(v.text, s.text)}
         style={[
           {

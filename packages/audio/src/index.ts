@@ -1,12 +1,8 @@
-import { AudioController, SOUND_DEFINITIONS } from './controller';
+import { AudioController } from './controller';
 import {
   AudioControllerConfig,
-  AudioSettings,
-  ImpactSoundKey,
   PlaySoundOptions,
-  SoundDefinition,
   SoundKey,
-  UISoundKey,
 } from './types';
 
 export * from './types';

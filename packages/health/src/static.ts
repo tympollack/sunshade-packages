@@ -45,7 +45,8 @@ export function buildStaticHealthPayload(options: StaticHealthOptions): HealthCh
     provider: options.provider,
   });
 
-  let { commitSha, shortSha, branch, environment, buildTime, region, provider } = resolvedBuild;
+  const { buildTime, region } = resolvedBuild;
+  let { commitSha, shortSha, branch, environment, provider } = resolvedBuild;
 
   if (options.gitFallback !== false) {
     if (!commitSha) {

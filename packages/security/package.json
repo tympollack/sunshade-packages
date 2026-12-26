@@ -57,6 +57,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsup src/index.ts src/headers.ts src/next.ts src/env.ts src/secrets.ts src/scan.ts src/cli.ts --dts --format cjs,esm --clean",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

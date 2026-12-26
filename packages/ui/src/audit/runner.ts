@@ -189,7 +189,7 @@ export async function runPageAuditChecks(
     }
 
     // 1. Run axe-core WCAG 2.0/2.1 AA contrast & accessibility checks
-    const axeResults = await new AxeBuilder({ page: page as any })
+    const axeResults = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa'])
       .analyze();
 
@@ -255,6 +255,7 @@ export async function runPageAuditChecks(
 }
 
 function sanitizeTerminalText(value: string): string {
+  // eslint-disable-next-line no-control-regex -- intentional: stripping control characters is the sanitization mechanism
   return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 

@@ -37,6 +37,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

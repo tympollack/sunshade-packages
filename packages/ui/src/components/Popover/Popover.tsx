@@ -17,6 +17,7 @@ export interface PopoverProps {
   /** Callback triggered when open state changes */
   onOpenChange?: (open: boolean) => void;
   /** Element acting as trigger anchor */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- trigger props are consumer-defined; cloneElement injection is an any-forced boundary in the React type model (React internals and every major component library type it the same way)
   trigger: React.ReactElement<any>;
   /** Popover body content */
   children: React.ReactNode;
@@ -152,7 +153,7 @@ export function Popover({
     setOpen(next);
   };
 
-  const triggerElement = trigger as React.ReactElement<any>;
+  const triggerElement = trigger;
   const clonedTrigger = cloneElement(triggerElement, {
     ref: (node: HTMLElement | null) => {
       (triggerRef as React.MutableRefObject<HTMLElement | null>).current = node;
@@ -169,7 +170,7 @@ export function Popover({
     },
     'aria-haspopup': 'dialog',
     'aria-expanded': open,
-  } as any);
+  });
 
   return (
     <>

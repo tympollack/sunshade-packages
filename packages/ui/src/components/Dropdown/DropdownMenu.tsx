@@ -32,6 +32,7 @@ export interface DropdownMenuProps {
   /** Menu items list */
   items: DropdownMenuItem[];
   /** Trigger element that opens dropdown */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- trigger props are consumer-defined; cloneElement injection is an any-forced boundary in the React type model (React internals and every major component library type it the same way)
   trigger: React.ReactElement<any>;
   /** Controlled open state */
   isOpen?: boolean;
@@ -227,7 +228,7 @@ export function DropdownMenu({
     setOpen(!open);
   };
 
-  const triggerElement = trigger as React.ReactElement<any>;
+  const triggerElement = trigger;
   const clonedTrigger = cloneElement(triggerElement, {
     ref: (node: HTMLElement | null) => {
       (triggerRef as React.MutableRefObject<HTMLElement | null>).current = node;
@@ -244,7 +245,7 @@ export function DropdownMenu({
     },
     'aria-haspopup': 'menu',
     'aria-expanded': open,
-  } as any);
+  });
 
   return (
     <>

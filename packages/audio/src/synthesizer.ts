@@ -337,7 +337,8 @@ export function synthesizeSound(
     }
 
     default: {
-      const _exhaustiveCheck: never = sound;
+      const exhaustiveCheck: never = sound;
+      void exhaustiveCheck;
       return false;
     }
   }

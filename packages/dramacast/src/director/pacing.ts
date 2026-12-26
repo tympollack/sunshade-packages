@@ -141,7 +141,7 @@ function allocateKeyframeDurations(
   });
 
   // Reconcile residual delta so sum === targetDurationMs exactly
-  let currentSum = durations.reduce((acc, d) => acc + d, 0);
+  const currentSum = durations.reduce((acc, d) => acc + d, 0);
   let diff = targetDurationMs - currentSum;
 
   const orderByDrama = selected

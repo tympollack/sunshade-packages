@@ -150,12 +150,15 @@ export function useTrackedLink(
   ]);
 
   useEffect(() => {
+    const activeRequestId = activeRequestIdRef;
     isMountedRef.current = true;
     executeTrackedLink();
 
     return () => {
       isMountedRef.current = false;
-      activeRequestIdRef.current++;
+      // Increment the live shared counter deliberately: any in-flight request
+      // from this effect instance must be invalidated on unmount.
+      activeRequestId.current++;
     };
   }, [executeTrackedLink]);
 

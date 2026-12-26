@@ -14,6 +14,7 @@ import {
   createCatalogMap,
   loadCatalogAssets,
 } from '../catalog/index';
+import type { SupabaseClientLike } from '../catalog/loader';
 
 describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
   describe('Schema Constants & DDL Specifications', () => {
@@ -150,7 +151,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       const selectMock = vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        then: (resolve: any) => resolve({ data: mockRows, error: null }),
+        then: (resolve: (value: unknown) => void) => resolve({ data: mockRows, error: null }),
       });
 
       const fromMock = vi.fn().mockReturnValue({ select: selectMock });
@@ -162,7 +163,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       };
 
       const result = await loadCatalogAssets({
-        supabaseClient: mockSupabase as any,
+        supabaseClient: mockSupabase as unknown as SupabaseClientLike,
         app_scope: 'custom-game',
       });
 
@@ -179,7 +180,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       const selectMock = vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnThis(),
         in: inMock,
-        then: (resolve: any) => resolve({ data: [], error: null }),
+        then: (resolve: (value: unknown) => void) => resolve({ data: [], error: null }),
       });
 
       const mockSupabase = {
@@ -189,7 +190,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       };
 
       await loadCatalogAssets({
-        supabaseClient: mockSupabase as any,
+        supabaseClient: mockSupabase as unknown as SupabaseClientLike,
         app_scope: 'all',
         fallbackToSeed: false,
       });
@@ -201,7 +202,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       const selectMock = vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        then: (resolve: any) => resolve({ data: null, error: new Error('Database connection failed') }),
+        then: (resolve: (value: unknown) => void) => resolve({ data: null, error: new Error('Database connection failed') }),
       });
 
       const mockSupabase = {
@@ -209,7 +210,7 @@ describe('@digitalcanopy/assets Catalog Schema & Data Layer', () => {
       };
 
       const result = await loadCatalogAssets({
-        supabaseClient: mockSupabase as any,
+        supabaseClient: mockSupabase as unknown as SupabaseClientLike,
         app_scope: 'avatar-studio',
         fallbackToSeed: true,
       });

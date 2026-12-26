@@ -82,7 +82,9 @@ export function unregisterModal(id: string): void {
     if (removed.previousFocusedElement && typeof removed.previousFocusedElement.focus === 'function') {
       try {
         removed.previousFocusedElement.focus();
-      } catch {}
+      } catch {
+        // Element may be detached from the DOM by the time the modal closes -- nothing to restore.
+      }
     }
   }
 }

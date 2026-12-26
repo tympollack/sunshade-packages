@@ -181,6 +181,7 @@ export function useCadenceSession(
         now,
       });
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberate: rehydration keys on adapter change only; depending on explicitConfig identity would reset live sessions whenever callers pass inline objects
   }, [adapterChangedThisRender, storageAdapter]);
 
   // Sync config updates if caller changes unitLimit, mode, cooldownMinutes, or enabledCategories
@@ -194,6 +195,7 @@ export function useCadenceSession(
         now: getNow.current(),
       });
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberate field-level deps: depending on the explicitConfig object identity would re-dispatch on every render for callers passing inline objects
   }, [
     adapterChangedThisRender,
     hasExplicitConfig,
@@ -205,20 +207,10 @@ export function useCadenceSession(
   ]);
 
   // Persist explicit config preferences locally when provided or changed
-  const stateCategoriesKey = state.config.enabledCategories.join(',');
   useEffect(() => {
     if (adapterChangedThisRender || !storageAdapter || !hasExplicitConfig) return;
     storageAdapter.saveConfig(state.config);
-  }, [
-    adapterChangedThisRender,
-    storageAdapter,
-    hasExplicitConfig,
-    state.config.unitLimit,
-    state.config.mode,
-    state.config.cooldownMinutes,
-    state.config.snoozeUnits,
-    stateCategoriesKey,
-  ]);
+  }, [adapterChangedThisRender, storageAdapter, hasExplicitConfig, state.config]);
 
   // Persist metrics snapshot locally on change
   useEffect(() => {
@@ -254,13 +246,7 @@ export function useCadenceSession(
       onChapterCompleteRef.current?.(selectSessionMetrics(state));
     }
     prevCompleteRef.current = state.isChapterComplete;
-  }, [
-    adapterChangedThisRender,
-    state.isChapterComplete,
-    state.unitsConsumed,
-    state.chapterIndex,
-    state.lastActiveTimestamp,
-  ]);
+  }, [adapterChangedThisRender, state]);
 
   const cooldownRemaining = getCooldownRemainingSeconds(state, getNow.current());
 
@@ -276,12 +262,7 @@ export function useCadenceSession(
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [
-    state.config.mode,
-    state.config.cooldownMinutes,
-    state.isChapterComplete,
-    state.cooldownStartedAt,
-  ]);
+  }, [state]);
 
   const registerAction = useCallback((amount = 1) => {
     dispatch({
@@ -319,11 +300,7 @@ export function useCadenceSession(
       ? (state.snoozedUntilUnit ?? state.config.unitLimit)
       : state.config.unitLimit;
 
-  const metrics = useMemo(() => selectSessionMetrics(state), [
-    state.unitsConsumed,
-    state.chapterIndex,
-    state.lastActiveTimestamp,
-  ]);
+  const metrics = useMemo(() => selectSessionMetrics(state), [state]);
 
   return {
     currentCount: state.unitsConsumed,

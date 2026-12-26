@@ -1,4 +1,4 @@
-﻿export type ClassValue = string | number | boolean | undefined | null | { [key: string]: any } | ClassValue[];
+﻿export type ClassValue = string | number | boolean | undefined | null | { [key: string]: unknown } | ClassValue[];
 
 /**
  * Lightweight, zero-dependency classnames combiner for cross-platform UI.

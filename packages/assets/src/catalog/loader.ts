@@ -4,10 +4,15 @@ import { CATALOG_SCHEMA_NAME, CATALOG_TABLE_NAME, isCatalogAsset } from './schem
 /**
  * Minimal duck-typed interface matching Supabase PostgREST client queries.
  */
+export interface CatalogSelectQuery extends PromiseLike<{ data: unknown; error: unknown }> {
+  eq: (column: string, value: unknown) => CatalogSelectQuery;
+  in: (column: string, values: readonly unknown[]) => CatalogSelectQuery;
+}
+
 export interface SupabaseClientLike {
   schema?: (schemaName: string) => SupabaseClientLike;
   from: (table: string) => {
-    select: (columns?: string) => any;
+    select: (columns?: string) => CatalogSelectQuery;
   };
 }
 
@@ -153,7 +158,7 @@ export async function loadCatalogAssets(options: CatalogQueryOptions = {}): Prom
       }
 
       if (Array.isArray(data) && data.length > 0) {
-        return data.filter(isCatalogAsset).map((row: any) => ({
+        return data.filter(isCatalogAsset).map((row) => ({
           id: row.id,
           app_scope: row.app_scope,
           category: row.category,
