@@ -258,6 +258,101 @@ describe('track progress, up next milestones, and evaluator integration', () => 
     });
     expect(approaching.ratio).toBeCloseTo(0.8);
   });
+
+  it('preserves measured cumulative lte value on unlocked tracks and real any-branch target at zero', () => {
+    const underTen: AchievementDefinition = {
+      id: 'patchwork:speed_audit',
+      appId: 'patchwork',
+      name: 'Speed Audit',
+      description: 'Finish in at most 10 minutes.',
+      category: 'speed',
+      points: 100,
+      trackId: 'speed_track',
+      trackOrder: 1,
+      criteria: {
+        type: 'cumulative',
+        metric: 'audit_minutes',
+        operator: 'lte',
+        targetValue: 10,
+      },
+    };
+    const evaluator = new AchievementEvaluator([underTen]);
+    evaluator.recordTelemetry({
+      appId: 'patchwork',
+      metric: 'audit_minutes',
+      value: 2,
+      timestamp: 1_700_000_000_000,
+    });
+    const tracks = evaluator.getTrackProgress();
+    expect(tracks[0].steps[0].status).toBe('unlocked');
+    expect(tracks[0].steps[0].progressRatio).toBe(1);
+    expect(tracks[0].steps[0].currentValue).toBe(2);
+    expect(tracks[0].steps[0].targetValue).toBe(10);
+
+    const eitherOr: AchievementDefinition = {
+      id: 'patchwork:either_or',
+      appId: 'patchwork',
+      name: 'Either Or',
+      description: 'Reach 5 reports or 10 corroborations.',
+      category: 'milestone',
+      points: 100,
+      criteria: {
+        type: 'any',
+        rules: [
+          { type: 'cumulative', metric: 'verified_reports', operator: 'gte', targetValue: 5 },
+          { type: 'cumulative', metric: 'corroborations', operator: 'gte', targetValue: 10 },
+        ],
+      },
+    };
+    const untouched = evaluateAchievementProgress(eitherOr, {
+      unlockedIds: [],
+      metrics: {},
+    });
+    expect(untouched.currentValue).toBe(0);
+    expect(untouched.targetValue).toBe(5);
+    expect(untouched.ratio).toBe(0);
+  });
+
+  it('uses target fallback when unlocked event lte lacks eventMetrics and preserves explicit zero', () => {
+    const eventLimit: AchievementDefinition = {
+      id: 'patchwork:quick_finish',
+      appId: 'patchwork',
+      name: 'Quick Finish',
+      description: 'Finish a single run in 10 seconds or less.',
+      category: 'speed',
+      points: 100,
+      trackId: 'quick_track',
+      trackOrder: 1,
+      criteria: {
+        type: 'threshold',
+        metric: 'clear_seconds',
+        operator: 'lte',
+        targetValue: 10,
+        scope: 'event',
+      },
+    };
+    const evaluator = new AchievementEvaluator([eventLimit]);
+    evaluator.recordTelemetry({
+      appId: 'patchwork',
+      metric: 'clear_seconds',
+      value: 8,
+      timestamp: 1_700_000_000_000,
+    });
+    const tracks = evaluator.getTrackProgress();
+    expect(tracks[0].steps[0].status).toBe('unlocked');
+    expect(tracks[0].steps[0].currentValue).toBe(10);
+    expect(tracks[0].steps[0].targetValue).toBe(10);
+
+    const explicitZero = evaluateAchievementProgress(eventLimit, {
+      unlockedIds: ['patchwork:quick_finish'],
+      metrics: {},
+      eventMetrics: { 'patchwork::clear_seconds': 0 },
+    });
+    expect(explicitZero.currentValue).toBe(0);
+    expect(explicitZero.targetValue).toBe(10);
+    expect(explicitZero.ratio).toBe(1);
+    expect(explicitZero.isComplete).toBe(true);
+  });
 });
 
 describe('idempotency keys and coordinate redaction', () => {

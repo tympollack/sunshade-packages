@@ -207,8 +207,22 @@ export function evaluateAchievementProgress(
     next: 0,
   });
   if (unlocked.has(definition.id)) {
+    const criteria = definition.criteria;
+    const isCumulativeUpperBound =
+      (criteria.type === 'cumulative' ||
+        (criteria.type === 'threshold' && criteria.scope === 'cumulative')) &&
+      criteria.operator === 'lte';
+    const hasEventUpperBoundMeasurement =
+      criteria.type === 'threshold' &&
+      (criteria.scope ?? 'event') === 'event' &&
+      criteria.operator === 'lte' &&
+      snapshot.eventMetrics !== undefined &&
+      readMetric(snapshot.eventMetrics, definition.appId, criteria.metric) !== undefined;
     return {
-      currentValue: Math.max(estimate.currentValue, estimate.targetValue),
+      currentValue:
+        isCumulativeUpperBound || hasEventUpperBoundMeasurement
+          ? estimate.currentValue
+          : Math.max(estimate.currentValue, estimate.targetValue),
       targetValue: estimate.targetValue,
       ratio: 1,
       isComplete: true,
