@@ -312,6 +312,47 @@ describe('track progress, up next milestones, and evaluator integration', () => 
     expect(untouched.targetValue).toBe(5);
     expect(untouched.ratio).toBe(0);
   });
+
+  it('uses target fallback when unlocked event lte lacks eventMetrics and preserves explicit zero', () => {
+    const eventLimit: AchievementDefinition = {
+      id: 'patchwork:quick_finish',
+      appId: 'patchwork',
+      name: 'Quick Finish',
+      description: 'Finish a single run in 10 seconds or less.',
+      category: 'speed',
+      points: 100,
+      trackId: 'quick_track',
+      trackOrder: 1,
+      criteria: {
+        type: 'threshold',
+        metric: 'clear_seconds',
+        operator: 'lte',
+        targetValue: 10,
+        scope: 'event',
+      },
+    };
+    const evaluator = new AchievementEvaluator([eventLimit]);
+    evaluator.recordTelemetry({
+      appId: 'patchwork',
+      metric: 'clear_seconds',
+      value: 8,
+      timestamp: 1_700_000_000_000,
+    });
+    const tracks = evaluator.getTrackProgress();
+    expect(tracks[0].steps[0].status).toBe('unlocked');
+    expect(tracks[0].steps[0].currentValue).toBe(10);
+    expect(tracks[0].steps[0].targetValue).toBe(10);
+
+    const explicitZero = evaluateAchievementProgress(eventLimit, {
+      unlockedIds: ['patchwork:quick_finish'],
+      metrics: {},
+      eventMetrics: { 'patchwork::clear_seconds': 0 },
+    });
+    expect(explicitZero.currentValue).toBe(0);
+    expect(explicitZero.targetValue).toBe(10);
+    expect(explicitZero.ratio).toBe(1);
+    expect(explicitZero.isComplete).toBe(true);
+  });
 });
 
 describe('idempotency keys and coordinate redaction', () => {
