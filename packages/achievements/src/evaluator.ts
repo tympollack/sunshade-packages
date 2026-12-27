@@ -13,6 +13,13 @@ import {
   getEventMetricValue,
   scopedKey,
 } from './compiler';
+import {
+  AchievementProgressSnapshot,
+  AchievementTrackProgress,
+  AchievementTrackStep,
+  computeTrackProgress,
+  getUpNextMilestones as selectUpNextMilestones,
+} from './tracks';
 
 const EMPTY_UNLOCKS: readonly AchievementUnlockEvent[] = Object.freeze([]);
 
@@ -197,6 +204,15 @@ export class AchievementEvaluator {
         if (def.iconAsset !== undefined) {
           unlock.iconAsset = def.iconAsset;
         }
+        if (def.rarity !== undefined) {
+          unlock.rarity = def.rarity;
+        }
+        if (def.trackId !== undefined) {
+          unlock.trackId = def.trackId;
+        }
+        if (def.trackOrder !== undefined) {
+          unlock.trackOrder = def.trackOrder;
+        }
         if (event.context !== undefined) {
           unlock.context = event.context;
         }
@@ -293,6 +309,33 @@ export class AchievementEvaluator {
 
   getDefinitions(): AchievementDefinition[] {
     return Array.from(this.definitionsById.values());
+  }
+
+  toProgressSnapshot(): AchievementProgressSnapshot {
+    const metrics: Record<string, number> = {};
+    this.cumulativeMetrics.forEach((value, key) => {
+      metrics[key] = value;
+    });
+    const streaks: Record<string, number> = {};
+    this.streaks.forEach((value, key) => {
+      streaks[key] = value;
+    });
+    return {
+      unlockedIds: new Set(this.unlockedIds),
+      metrics,
+      streaks,
+    };
+  }
+
+  getTrackProgress(): AchievementTrackProgress[] {
+    return computeTrackProgress(
+      this.getDefinitions(),
+      this.toProgressSnapshot()
+    );
+  }
+
+  getUpNextMilestones(limit?: number): AchievementTrackStep[] {
+    return selectUpNextMilestones(this.getTrackProgress(), limit);
   }
 
   getMetricValue(metric: string, appId?: string): number {

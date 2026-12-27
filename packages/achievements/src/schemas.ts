@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { AchievementRarity, AchievementRaritySchema } from './rarity';
+
+export { AchievementRaritySchema, type AchievementRarity };
 
 /**
  * Namespaced achievement identifier format: `<app_id>:<achievement_slug>`.
@@ -22,9 +25,22 @@ export const AchievementCategorySchema = z.enum([
   'mastery',
   'survival',
   'secret',
+  'civic',
+  'exploration',
+  'community',
+  'milestone',
 ]);
 
 export type AchievementCategory = z.infer<typeof AchievementCategorySchema>;
+
+export const AchievementTrackIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(
+    /^[a-z0-9][a-z0-9_-]*$/,
+    'trackId must start with alphanumeric and use lowercase alphanumeric, underscore, or hyphen'
+  );
 
 export const ComparisonOperatorSchema = z.enum(['eq', 'gte', 'lte']);
 
@@ -141,6 +157,11 @@ export const AchievementDefinitionSchema = z
     iconAsset: z.string().min(1).max(255).optional(),
     category: AchievementCategorySchema,
     points: z.number().int().min(0),
+    rarity: AchievementRaritySchema.optional(),
+    trackId: AchievementTrackIdSchema.optional(),
+    trackOrder: z.number().int().min(1).optional(),
+    trackLabel: z.string().min(1).max(80).optional(),
+    serverVerifiedOnly: z.boolean().optional(),
     criteria: AchievementCriteriaSchema,
     metadata: z.record(z.string(), z.unknown()).optional(),
   })
@@ -164,6 +185,11 @@ export interface AchievementDefinition {
   iconAsset?: string;
   category: AchievementCategory;
   points: number;
+  rarity?: AchievementRarity;
+  trackId?: string;
+  trackOrder?: number;
+  trackLabel?: string;
+  serverVerifiedOnly?: boolean;
   criteria: AchievementCriteria;
   metadata?: Record<string, unknown>;
 }
@@ -200,6 +226,10 @@ export const AchievementUnlockEventSchema = z
     description: z.string().min(1).max(500),
     category: AchievementCategorySchema,
     points: z.number().int().min(0),
+    rarity: AchievementRaritySchema.optional(),
+    trackId: AchievementTrackIdSchema.optional(),
+    trackOrder: z.number().int().min(1).optional(),
+    idempotencyKey: z.string().min(1).max(200).optional(),
     iconAsset: z.string().min(1).max(255).optional(),
     unlockedAt: z.iso.datetime(),
     context: z.record(z.string(), z.unknown()).optional(),
@@ -215,6 +245,10 @@ export interface AchievementUnlockEvent {
   description: string;
   category: AchievementCategory;
   points: number;
+  rarity?: AchievementRarity;
+  trackId?: string;
+  trackOrder?: number;
+  idempotencyKey?: string;
   iconAsset?: string;
   unlockedAt: string;
   context?: Record<string, unknown>;
