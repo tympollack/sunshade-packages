@@ -54,3 +54,32 @@ describe('@digitalcanopy/eslint-config composition', () => {
     expect(ignoresBlock.ignores).toContain('**/node_modules/**');
   });
 });
+
+describe('staged export', () => {
+  it('registers both plugins in-object — the flat-config resolution trap guard', async () => {
+    const { staged } = await import('../src/staged.js');
+    expect(staged.plugins['react-hooks']).toBeDefined();
+    expect(staged.plugins['react']).toBeDefined();
+  });
+
+  it('carries the ecosystem-standard staged rule set at warn', async () => {
+    const { staged } = await import('../src/staged.js');
+    for (const rule of [
+      '@typescript-eslint/no-explicit-any',
+      'no-empty',
+      'react-hooks/exhaustive-deps',
+      'no-useless-assignment',
+      'react/no-unescaped-entities',
+    ]) {
+      expect(staged.rules[rule], rule).toBe('warn');
+    }
+  });
+
+  it('preserves the underscore-convention options on no-unused-vars', async () => {
+    const { staged } = await import('../src/staged.js');
+    const rule = staged.rules['@typescript-eslint/no-unused-vars'];
+    expect(Array.isArray(rule)).toBe(true);
+    expect(rule[0]).toBe('warn');
+    expect(rule[1].argsIgnorePattern).toBe('^_');
+  });
+});
