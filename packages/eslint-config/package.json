@@ -1,0 +1,32 @@
+{
+  "name": "@digitalcanopy/eslint-config",
+  "version": "0.1.0",
+  "description": "Shared flat ESLint config for SunShade Systems repos — base TypeScript plus react variant",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./react": "./src/react.js"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.77.0"
+  },
+  "peerDependencies": {
+    "eslint": "^10.0.0"
+  },
+  "devDependencies": {
+    "eslint": "^10.0.0",
+    "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -24,7 +24,9 @@ export const INVASIVE_TRACKING_PARAMS = new Set([
 ]);
 
 const DANGEROUS_PROTOCOLS = /^(javascript|vbscript|data):/i;
+// eslint-disable-next-line no-control-regex -- intentional: matching control characters is the sanitization mechanism
 const CONTROL_AND_WHITESPACE_CHARS = /[\u0000-\u0020\u007f]+/g;
+// eslint-disable-next-line no-control-regex -- intentional: matching control characters is the sanitization mechanism
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]+/g;
 
 function isDangerousScheme(candidate: string): boolean {

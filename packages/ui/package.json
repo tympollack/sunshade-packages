@@ -72,6 +72,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsup src/audit/cli.ts src/audit/index.ts --out-dir dist/audit --format cjs,esm --dts --external playwright --external @axe-core/playwright",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

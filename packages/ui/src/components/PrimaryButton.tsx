@@ -108,7 +108,7 @@ export function PrimaryButton({
   textStyle,
   testID,
   ...rest
-}: PrimaryButtonProps & { [key: string]: any }) {
+}: PrimaryButtonProps & { [key: string]: unknown }) {
   const v = variantConfig[variant] || variantConfig.sunshade;
   const s = sizeConfig[size] || sizeConfig.md;
   const isDisabled = disabled || isLoading;
@@ -129,7 +129,6 @@ export function PrimaryButton({
       {...rest}
       onPress={handlePress}
       disabled={isDisabled}
-      // @ts-ignore className support in NativeWind/Solito/React Native Web
       className={cn(
         'inline-flex flex-row items-center justify-center transition-all duration-200 cursor-pointer select-none',
         v.container,
@@ -163,7 +162,6 @@ export function PrimaryButton({
       {children ? (
         typeof children === 'string' ? (
           <Text
-            // @ts-ignore className support
             className={cn('font-sans', v.text, s.text)}
             style={[
               {
@@ -181,7 +179,6 @@ export function PrimaryButton({
         )
       ) : label ? (
         <Text
-          // @ts-ignore className support
           className={cn('font-sans', v.text, s.text)}
           style={[
             {

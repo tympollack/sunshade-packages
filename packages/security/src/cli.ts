@@ -28,18 +28,16 @@ export function parseCliArgs(argv: string[]): SecurityCliOptions {
     includeNodeModules: false,
   };
 
-  let index = 0;
   const first = argv[0];
   if (first === 'env' || first === 'scan') {
     options.command = first;
-    index = 1;
   } else if (first === '--help' || first === '-h' || first === undefined) {
     return options;
   } else {
     throw new Error(`Unknown command: ${first}`);
   }
 
-  for (let i = index; i < argv.length; i++) {
+  for (let i = 1; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--json') {
       options.json = true;

@@ -10,12 +10,22 @@ import { createBrowserClient } from '../browser';
 import { createServerClient } from '../server';
 import { assertSunshadeCookieBudget, measureSunshadeCookieBudget } from '../testing';
 
+
+interface SsrCookieTestProbe {
+  __ssrCookies: {
+    setAll: (
+      cookies: Array<{ name: string; value: string; options: Record<string, unknown> }>,
+      options: object
+    ) => Promise<void> | void;
+  };
+}
+
 const { mockCreateSSRServerClient, mockCreateSSRBrowserClient } = vi.hoisted(() => ({
-  mockCreateSSRServerClient: vi.fn((_url: string, _key: string, opts: any) => ({
+  mockCreateSSRServerClient: vi.fn((_url: string, _key: string, opts: { cookies: unknown; cookieOptions: unknown }) => ({
     __ssrCookies: opts.cookies,
     __cookieOptions: opts.cookieOptions,
   })),
-  mockCreateSSRBrowserClient: vi.fn((_url: string, _key: string, opts: any) => ({
+  mockCreateSSRBrowserClient: vi.fn((_url: string, _key: string, opts: { cookies: unknown; cookieOptions: unknown }) => ({
     __ssrCookies: opts.cookies,
     __cookieOptions: opts.cookieOptions,
   })),
@@ -80,7 +90,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       { name: 'sb-rweehbabc-auth-token.0', value: 'unchanged-chunk-0' },
       { name: 'sb-rweehbabc-auth-token.1', value: 'old-chunk-1' },
     ];
-    const written: Array<{ name: string; value: string; options: any }> = [];
+    const written: Array<{ name: string; value: string; options: Record<string, unknown> }> = [];
 
     const client = createServerClient('https://rweehbabc.supabase.co', 'anon-key', {
       host: 'hub.sunshade.icu',
@@ -92,7 +102,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
           written.push(...cookiesToSet);
         },
       },
-    }) as any;
+    }) as unknown as SsrCookieTestProbe;
 
     await client.__ssrCookies.setAll(
       [{ name: 'sb-rweehbabc-auth-token.1', value: 'updated-chunk-1', options: {} }],
@@ -110,7 +120,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
       name: `sb-rweehbabc-auth-token.${idx}`,
       value: `val-${idx}`,
     }));
-    const written: Array<{ name: string; value: string; options: any }> = [];
+    const written: Array<{ name: string; value: string; options: Record<string, unknown> }> = [];
 
     const client = createServerClient('https://rweehbabc.supabase.co', 'anon-key', {
       host: 'hub.sunshade.icu',
@@ -122,7 +132,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
           written.push(...cookiesToSet);
         },
       },
-    }) as any;
+    }) as unknown as SsrCookieTestProbe;
 
     // Simulate SDK shrink: writes .0 and explicitly removes .1..49 (host-only + domain)
     const sdkRemovals = Array.from({ length: 49 }, (_, idx) => ({
@@ -182,8 +192,8 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
 
     const part0 = writes.find((c) => c.name === 'sb-custom-auth-token.0')!;
     const part1 = writes.find((c) => c.name === 'sb-custom-auth-token.1')!;
-    expect((part0.options as any).name).toBeUndefined();
-    expect((part1.options as any).name).toBeUndefined();
+    expect((part0.options as Record<string, unknown>).name).toBeUndefined();
+    expect((part1.options as Record<string, unknown>).name).toBeUndefined();
 
     const chunk2Deletions = writes.filter((c) => c.name === 'sb-custom-auth-token.2');
     expect(chunk2Deletions).toHaveLength(2);
@@ -206,7 +216,7 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
     });
     vi.stubGlobal('document', mockDocument);
 
-    const client = createBrowserClient('https://proj1.supabase.co', 'anon-key') as any;
+    const client = createBrowserClient('https://proj1.supabase.co', 'anon-key') as unknown as SsrCookieTestProbe;
     await client.__ssrCookies.setAll(
       [{ name: 'sb-proj1-auth-token.0', value: 'fresh-session', options: {} }],
       {}
@@ -286,9 +296,10 @@ describe('@digitalcanopy/supabase cookie chunk cleanup & budget guards', () => {
         { name: 'sb-rweehb-auth-token.0', value: 'SUPER_SECRET_TOKEN_' + 'y'.repeat(4200) },
       ]);
       expect.unreachable('should have thrown');
-    } catch (err: any) {
-      expect(err.message).not.toContain('SUPER_SECRET_TOKEN');
-      expect(err.message).toContain('sb-rweehb-auth-token.0');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      expect(message).not.toContain('SUPER_SECRET_TOKEN');
+      expect(message).toContain('sb-rweehb-auth-token.0');
     }
 
     const filtered = measureSunshadeCookieBudget(

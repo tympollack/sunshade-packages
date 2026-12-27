@@ -46,13 +46,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run",
-    "lint": "tsc --noEmit"
+    "lint": "eslint src"
   },
   "engines": {
     "node": ">=20.0.0"
   },
   "devDependencies": {
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.3",
     "vitest": "^5.1.2"
   },

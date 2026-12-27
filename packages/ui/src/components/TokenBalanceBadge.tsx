@@ -65,14 +65,13 @@ export function TokenBalanceBadge({
   balanceStyle,
   testID,
   ...rest
-}: TokenBalanceBadgeProps & { [key: string]: any }) {
+}: TokenBalanceBadgeProps & { [key: string]: unknown }) {
   const v = variantStyles[variant] || variantStyles.default;
 
   const content = (
     <View
       testID={testID}
       {...rest}
-      // @ts-ignore className support
       className={cn(
         'inline-flex flex-row items-center gap-2 px-3 py-1.5 rounded-xl border',
         v.container,
@@ -96,7 +95,6 @@ export function TokenBalanceBadge({
     >
       {isLive && (
         <View
-          // @ts-ignore className support
           className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse mr-1"
           style={{
             width: 8,
@@ -113,7 +111,6 @@ export function TokenBalanceBadge({
       <View style={{ flexDirection: 'column' }}>
         {label && (
           <Text
-            // @ts-ignore className support
             className="font-sans text-[10px] uppercase tracking-wider text-zinc-400"
             style={{ fontSize: 10, color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: 1 }}
           >
@@ -123,7 +120,6 @@ export function TokenBalanceBadge({
         
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           <Text
-            // @ts-ignore className support
             className="font-mono text-sm sm:text-base font-bold text-white tracking-wide"
             style={[
               {
@@ -140,7 +136,6 @@ export function TokenBalanceBadge({
           </Text>
           
           <Text
-            // @ts-ignore className support
             className={cn('font-sans text-xs font-semibold', v.symbol)}
             style={{
               color: v.symbolColor,
@@ -155,7 +150,6 @@ export function TokenBalanceBadge({
 
       {usdValue !== undefined && (
         <Text
-          // @ts-ignore className support
           className="font-mono text-xs text-zinc-400 ml-1 border-l border-zinc-700 pl-2"
           style={{
             fontSize: 11,

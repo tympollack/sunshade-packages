@@ -40,6 +40,7 @@
   },
   "scripts": {
     "build": "tsup src/index.ts src/manifests/index.ts src/resolvers/cdn.ts src/catalog/index.ts src/registry/index.ts --dts --format cjs,esm",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run",
@@ -49,7 +50,7 @@
   "devDependencies": {
     "@types/pngjs": "^6.0.5",
     "pngjs": "^7.0.0",
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.3",
     "vitest": "^5.1.2"
   }

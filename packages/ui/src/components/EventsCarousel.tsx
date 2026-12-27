@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, Platform, DimensionValue, Animated, Easing, Image } from 'react-native';
+import type { LayoutChangeEvent } from 'react-native';
 
 export interface HubEvent {
   id: string;
@@ -40,7 +41,7 @@ export function EventsCarousel({ events, width = '100%' }: EventsCarouselProps) 
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [events, carouselWidth]);
+  }, [events, carouselWidth, translateX]);
 
   if (!events || events.length === 0) {
     return (
@@ -53,7 +54,7 @@ export function EventsCarousel({ events, width = '100%' }: EventsCarouselProps) 
   return (
     <View 
       style={[styles.container, { width, overflow: 'hidden' }]}
-      onLayout={(e: any) => {
+      onLayout={(e: LayoutChangeEvent) => {
         if (e.nativeEvent.layout.width > 0) {
           setCarouselWidth(e.nativeEvent.layout.width);
         }
@@ -66,7 +67,7 @@ export function EventsCarousel({ events, width = '100%' }: EventsCarouselProps) 
           { transform: [{ translateX }] }
         ]}
       >
-        {events.map((ev, i) => (
+        {events.map((ev) => (
           <View key={ev.id} style={[styles.slide, { width: carouselWidth }]}>
             <View style={styles.card}>
               {ev.image_url ? (

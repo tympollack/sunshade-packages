@@ -138,6 +138,7 @@ export function useEcosystemCadenceSession(
 
   const widget = useMemo(
     () => getRandomWidget(session.config.enabledCategories, overrides.rng),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chapterNumber is the deliberate re-roll trigger: each new chapter deals a fresh widget even when categories and rng are unchanged
     [session.config.enabledCategories, overrides.rng, chapterNumber],
   );
 

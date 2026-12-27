@@ -554,8 +554,8 @@ describe('sunshade-ui-audit CLI & Headless Engine', () => {
         '--viewports',
         'mobile:375x667',
       ]);
-    } catch (err: any) {
-      failCode = err.code ?? 1;
+    } catch (err) {
+      failCode = (err as { code?: number }).code ?? 1;
     }
     expect(failCode).toBe(1);
   }, 60000);

@@ -16,12 +16,13 @@
   },
   "scripts": {
     "build": "tsup src/index.ts --dts --format cjs,esm",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"
   },
   "devDependencies": {
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.3",
     "vitest": "^5.1.2"
   }
