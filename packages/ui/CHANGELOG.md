@@ -1,5 +1,11 @@
 # @digitalcanopy/ui
 
+## 0.7.2
+
+### Patch Changes
+
+- f4e643b: Migrate off `StyleSheet.absoluteFillObject` (removed in react-native 0.87+ types) to explicit position literals in EventsCarousel and ModalShell.native. Version-independent; unblocks consumers taking reanimated 4.9 / react-native 0.87+.
+
 ## 0.7.1
 
 ### Patch Changes
