@@ -4,13 +4,14 @@ import {
   resolveAchievementRarity,
 } from './rarity';
 import type { AchievementCriteria, AchievementDefinition } from './schemas';
-import { APP_METRIC_SEP, scopedKey } from './compiler';
+import { scopedKey } from './compiler';
 
 export type TrackStepStatus = 'unlocked' | 'up_next' | 'locked';
 
 export interface AchievementProgressSnapshot {
   unlockedIds: ReadonlySet<string> | readonly string[];
   metrics: Readonly<Record<string, number>>;
+  eventMetrics?: Readonly<Record<string, number>>;
   streaks?: Readonly<Record<string, number>>;
 }
 
@@ -52,7 +53,7 @@ function readMetric(
   metrics: Readonly<Record<string, number>>,
   appId: string,
   metric: string
-): number {
+): number | undefined {
   const scoped = scopedKey(appId, metric);
   if (Object.prototype.hasOwnProperty.call(metrics, scoped)) {
     return metrics[scoped];
@@ -60,14 +61,7 @@ function readMetric(
   if (Object.prototype.hasOwnProperty.call(metrics, metric)) {
     return metrics[metric];
   }
-  // Fallback for single-app snapshots that stored unscoped keys
-  const suffix = `${APP_METRIC_SEP}${metric}`;
-  for (const key of Object.keys(metrics)) {
-    if (key.endsWith(suffix)) {
-      return metrics[key];
-    }
-  }
-  return 0;
+  return undefined;
 }
 
 function readMaxStreak(
@@ -92,6 +86,41 @@ function clampRatio(value: number): number {
   return value;
 }
 
+function estimateNumericTarget(
+  current: number,
+  operator: 'eq' | 'gte' | 'lte',
+  target: number
+): AchievementProgressEstimate {
+  if (operator === 'lte') {
+    const isComplete = current <= target;
+    const ratio = isComplete
+      ? 1
+      : current > 0 && target > 0
+        ? clampRatio(target / current)
+        : 0;
+    return { currentValue: current, targetValue: target, ratio, isComplete };
+  }
+  if (operator === 'eq') {
+    const isComplete = current === target;
+    if (isComplete) {
+      return { currentValue: current, targetValue: target, ratio: 1, isComplete: true };
+    }
+    // Overshooting an exact target must not report 100% progress.
+    if (current > target || target <= 0 || current <= 0) {
+      return { currentValue: current, targetValue: target, ratio: 0, isComplete: false };
+    }
+    return {
+      currentValue: current,
+      targetValue: target,
+      ratio: Math.min(clampRatio(current / target), 0.999999),
+      isComplete: false,
+    };
+  }
+  const isComplete = current >= target;
+  const ratio = target > 0 ? clampRatio(current / target) : isComplete ? 1 : 0;
+  return { currentValue: current, targetValue: target, ratio, isComplete };
+}
+
 function estimateCriteria(
   criteria: AchievementCriteria,
   definition: AchievementDefinition,
@@ -99,31 +128,23 @@ function estimateCriteria(
   streakCounter: { next: number }
 ): AchievementProgressEstimate {
   switch (criteria.type) {
-    case 'cumulative':
     case 'threshold': {
-      const current = readMetric(snapshot.metrics, definition.appId, criteria.metric);
-      const target = criteria.targetValue;
-      if (criteria.operator === 'lte') {
-        const isComplete = current > 0 && current <= target;
-        const ratio = isComplete
-          ? 1
-          : current > 0 && target > 0
-            ? clampRatio(target / current)
-            : 0;
-        return { currentValue: current, targetValue: target, ratio, isComplete };
+      if (criteria.scope === 'cumulative') {
+        const current = readMetric(snapshot.metrics, definition.appId, criteria.metric) ?? 0;
+        return estimateNumericTarget(current, criteria.operator, criteria.targetValue);
       }
-      if (criteria.operator === 'eq') {
-        const isComplete = current === target;
-        const ratio = isComplete
-          ? 1
-          : target > 0
-            ? clampRatio(current / target)
-            : 0;
-        return { currentValue: current, targetValue: target, ratio, isComplete };
+      // Single-event threshold: never substitute cumulative counters.
+      const eventVal = snapshot.eventMetrics
+        ? readMetric(snapshot.eventMetrics, definition.appId, criteria.metric)
+        : undefined;
+      if (eventVal === undefined) {
+        return { currentValue: 0, targetValue: criteria.targetValue, ratio: 0, isComplete: false };
       }
-      const isComplete = current >= target;
-      const ratio = target > 0 ? clampRatio(current / target) : isComplete ? 1 : 0;
-      return { currentValue: current, targetValue: target, ratio, isComplete };
+      return estimateNumericTarget(eventVal, criteria.operator, criteria.targetValue);
+    }
+    case 'cumulative': {
+      const current = readMetric(snapshot.metrics, definition.appId, criteria.metric) ?? 0;
+      return estimateNumericTarget(current, criteria.operator, criteria.targetValue);
     }
     case 'streak': {
       const occurrence = streakCounter.next++;
