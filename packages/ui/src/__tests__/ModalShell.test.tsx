@@ -177,7 +177,6 @@ describe('ModalShell Layout & Containment Primitive', () => {
     );
 
     const closeBtn = screen.getByRole('button', { name: /Close dialog/i });
-    const firstBtn = screen.getByTestId('btn-first');
     const secondBtn = screen.getByTestId('btn-second');
 
     // Focus last element and press Tab

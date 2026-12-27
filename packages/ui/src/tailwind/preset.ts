@@ -7,7 +7,7 @@ import { scrollbarPlugin } from './scrollbarPlugin';
  * Compatible with Tailwind CSS v3 and v4.
  */
 export const sunshadeTailwindPreset = {
-  darkMode: ['class', '[data-theme=\"dark\"]'],
+  darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {
       colors: {

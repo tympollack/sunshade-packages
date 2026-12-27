@@ -31,7 +31,7 @@ export class LinksClient {
 
     // Security check: Never send credentials over plaintext HTTP in production
     if (this.apiKey) {
-      let parsedBase: URL | null = null;
+      let parsedBase: URL | null;
       try {
         parsedBase = new URL(rawBase);
       } catch {

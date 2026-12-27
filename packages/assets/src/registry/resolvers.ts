@@ -1,9 +1,4 @@
-import {
-  getKenneyAssetUrl,
-  getKenneyAudioUrl,
-  getKenneyCardUrl,
-  getKenneyCharacterUrl,
-} from '../resolvers/cdn';
+import { getKenneyAssetUrl } from '../resolvers/cdn';
 import {
   getFrameCoordinates,
   type AtlasFrame,

@@ -1,8 +1,10 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { supabase as defaultSupabase } from '@digitalcanopy/supabase';
 
 export type AuthGateSupabaseClient = typeof defaultSupabase;
+
+type AuthSession = Awaited<ReturnType<AuthGateSupabaseClient['auth']['getSession']>>['data']['session'];
 
 export interface LoginFormProps {
   /** Optional caller-provided Supabase client (required for non-Next apps such as Vite). */
@@ -49,7 +51,7 @@ function isTrustedRedirectHost(rawHost: string): boolean {
   return false;
 }
 
-function getSafeRedirectUrlFromSearch(session?: any): string | null {
+function getSafeRedirectUrlFromSearch(session?: { access_token?: string; refresh_token?: string } | null): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const searchParams = new URLSearchParams(window.location.search);
@@ -160,8 +162,8 @@ export const LoginForm = ({ supabaseClient }: LoginFormProps = {}) => {
       if (data.redirect_url) {
         window.location.href = data.redirect_url;
       }
-    } catch (err: any) {
-      setError(err.message || 'Invalid or expired auth code.');
+    } catch (err) {
+      setError((err instanceof Error ? err.message : null) || 'Invalid or expired auth code.');
     } finally {
       setSubmitting(false);
     }
@@ -186,8 +188,8 @@ export const LoginForm = ({ supabaseClient }: LoginFormProps = {}) => {
 
       setRequestResponseMessage(data.message || 'Your request has been logged. An admin will review it and issue your 8-character auth code.');
       setRequestSubmitted(true);
-    } catch (err: any) {
-      setError(err.message || 'Failed to submit request.');
+    } catch (err) {
+      setError((err instanceof Error ? err.message : null) || 'Failed to submit request.');
     } finally {
       setSubmitting(false);
     }
@@ -381,12 +383,13 @@ export const LoginForm = ({ supabaseClient }: LoginFormProps = {}) => {
 
 export const AuthGate = ({ children, supabaseClient }: AuthGateProps) => {
   const client = supabaseClient ?? defaultSupabase;
-  const [session, setSession] = useState<any>(null);
-  const [profile, setProfile] = useState<any>(null);
+  const [session, setSession] = useState<AuthSession>(null);
+  // Profile rows are fetched to gate the loading state; the value itself is not rendered.
+  const [, setProfile] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const fetchProfile = async (userId: string) => {
+  const fetchProfile = useCallback(async (userId: string) => {
     try {
       const { data, error } = await client
         .from('profiles')
@@ -403,7 +406,7 @@ export const AuthGate = ({ children, supabaseClient }: AuthGateProps) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [client]);
 
   useEffect(() => {
     let subscription: { unsubscribe: () => void } | null = null;
@@ -470,7 +473,7 @@ export const AuthGate = ({ children, supabaseClient }: AuthGateProps) => {
       clearTimeout(timeout);
       subscription?.unsubscribe();
     };
-  }, [client]);
+  }, [client, fetchProfile]);
 
   if (authError) return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', width: '100%', background: '#111111', color: 'white', fontFamily: 'sans-serif' }}>

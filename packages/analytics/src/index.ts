@@ -393,8 +393,7 @@ export function createAnalyticsClient(config: AnalyticsClientConfig): AnalyticsC
     registerLifecycleListeners();
 
     if (offlineStore?.persistent) {
-      let writePromise: Promise<void>;
-      writePromise = offlineStore
+      const writePromise: Promise<void> = offlineStore
         .enqueue(event, maxQueueSize)
         .then((result) => {
           if (!result.persisted) {

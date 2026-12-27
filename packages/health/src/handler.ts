@@ -43,7 +43,7 @@ export function isHealthRequestAuthorized(
  */
 export function collectSystemMetrics(): Pick<HealthMetrics, 'memoryUsageMB' | 'cpuPercent'> {
   let memoryUsageMB: number | null = null;
-  let cpuPercent: number | null = null;
+  let cpuPercent: number | null;
 
   try {
     if (typeof process !== 'undefined' && typeof process.memoryUsage === 'function') {

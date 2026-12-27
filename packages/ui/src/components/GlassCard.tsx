@@ -48,7 +48,6 @@ export function GlassCard({
     return (
       <Pressable
         onPress={onPress}
-        // @ts-ignore className support in NativeWind/Solito/React Native Web
         className={combinedClassName}
         style={[fallbackStyle as ViewStyle, nativePaddingStyle, style as ViewStyle]}
         {...rest}
@@ -60,7 +59,6 @@ export function GlassCard({
 
   return (
     <View
-      // @ts-ignore className support in NativeWind/Solito/React Native Web
       className={combinedClassName}
       style={[fallbackStyle as ViewStyle, nativePaddingStyle, style as ViewStyle]}
       {...rest}

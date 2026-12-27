@@ -17,12 +17,12 @@ export function normalizeRouteKey(route: string): string {
   const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   const queryIndex = withSlash.indexOf('?');
   const hashIndex = withSlash.indexOf('#');
-  let splitIndex = -1;
-  if (queryIndex !== -1 && hashIndex !== -1) {
-    splitIndex = Math.min(queryIndex, hashIndex);
-  } else {
-    splitIndex = queryIndex !== -1 ? queryIndex : hashIndex;
-  }
+  const splitIndex =
+    queryIndex !== -1 && hashIndex !== -1
+      ? Math.min(queryIndex, hashIndex)
+      : queryIndex !== -1
+        ? queryIndex
+        : hashIndex;
   const rawPathname = splitIndex !== -1 ? withSlash.slice(0, splitIndex) : withSlash;
   const suffix = splitIndex !== -1 ? withSlash.slice(splitIndex) : '';
   const pathname = rawPathname.replace(/\/+$/, '') || '/';
@@ -92,7 +92,7 @@ export function loadStorageState(
     return parsed as BrowserContextOptions['storageState'];
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'invalid JSON';
-    throw new Error(`Invalid audit storageState file (${resolved}): ${reason}`);
+    throw new Error(`Invalid audit storageState file (${resolved}): ${reason}`, { cause: err });
   }
 }
 

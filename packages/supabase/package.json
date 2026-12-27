@@ -44,6 +44,7 @@
   },
   "scripts": {
     "build": "tsup src/index.ts src/browser.ts src/server.ts src/client.ts src/testing.ts --dts --format cjs,esm --external @supabase/ssr --external @supabase/supabase-js",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

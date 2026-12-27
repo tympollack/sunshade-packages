@@ -46,7 +46,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run",
-    "lint": "tsc --noEmit"
+    "lint": "eslint src"
   },
   "engines": {
     "node": ">=20.0.0"

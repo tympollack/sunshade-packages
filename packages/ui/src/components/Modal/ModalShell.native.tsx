@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  type ViewStyle,
 } from 'react-native';
 import { cn } from '../../utils/cn';
 
@@ -63,7 +62,6 @@ export function ModalShell({
       testID={testID}
     >
       <View
-        // @ts-ignore className in NativeWind
         className={cn(
           'flex-1 items-center justify-center p-4 bg-black/70',
           backdropClassName
@@ -78,7 +76,6 @@ export function ModalShell({
         />
 
         <View
-          // @ts-ignore className in NativeWind
           className={cn(
             'w-full max-w-md max-h-[85%] flex-col rounded-3xl bg-[#1A1A1A] border border-stone-800 overflow-hidden shadow-2xl',
             className
@@ -88,7 +85,6 @@ export function ModalShell({
           {/* Pinned Header */}
           {(title || icon || !hideCloseButton) && (
             <View
-              // @ts-ignore className in NativeWind
               className={cn(
                 'shrink-0 p-5 pb-3 border-b border-white/5 flex-row items-center justify-between',
                 headerClassName
@@ -121,7 +117,6 @@ export function ModalShell({
                 {!hideCloseButton && (
                   <Pressable
                     onPress={onClose}
-                    // @ts-ignore className in NativeWind
                     className={cn(
                       'w-10 h-10 rounded-full items-center justify-center bg-white/5',
                       closeButtonClassName
@@ -139,7 +134,6 @@ export function ModalShell({
           {/* Scrollable Body */}
           <ScrollView
             overScrollMode="never"
-            // @ts-ignore className in NativeWind
             className={cn('flex-1 p-5', bodyClassName)}
             contentContainerStyle={styles.scrollContent}
           >
@@ -149,7 +143,6 @@ export function ModalShell({
           {/* Optional Pinned Footer */}
           {footer && (
             <View
-              // @ts-ignore className in NativeWind
               className={cn('shrink-0 p-4 border-t border-white/5 bg-[#1A1A1A]', footerClassName)}
             >
               {footer}

@@ -16,6 +16,7 @@
   },
   "scripts": {
     "build": "tsup src/index.ts --dts --format cjs,esm",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

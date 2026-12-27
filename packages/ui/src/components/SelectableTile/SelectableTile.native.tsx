@@ -79,7 +79,6 @@ export function SelectableTile({
       onPress={handlePress}
       accessibilityRole="radio"
       accessibilityState={{ selected, disabled }}
-      // @ts-ignore className in NativeWind
       className={containerClasses}
       style={[
         styles.tileBase,
@@ -93,7 +92,6 @@ export function SelectableTile({
     >
       {/* Icon Badge */}
       <View
-        // @ts-ignore className in NativeWind
         className={cn('w-10 h-10 rounded-xl items-center justify-center border border-white/10', token.iconBgClass)}
         style={styles.iconContainer}
       >

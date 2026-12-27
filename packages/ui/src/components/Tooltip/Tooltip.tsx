@@ -11,6 +11,7 @@ export interface TooltipProps {
   /** Tooltip copy or content to display */
   content: React.ReactNode;
   /** Trigger element */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- trigger props are consumer-defined; cloneElement injection is an any-forced boundary in the React type model (React internals and every major component library type it the same way)
   children: React.ReactElement<any>;
   /** Placement direction (default 'top') */
   placement?: Placement;
@@ -119,7 +120,7 @@ export function Tooltip({
     };
   }, [isOpen]);
 
-  const childElement = children as React.ReactElement<any>;
+  const childElement = children;
   const clonedTrigger = cloneElement(childElement, {
     ref: (node: HTMLElement | null) => {
       (triggerRef as React.MutableRefObject<HTMLElement | null>).current = node;
@@ -147,7 +148,7 @@ export function Tooltip({
       handleBlur();
     },
     'aria-describedby': isOpen ? testID : undefined,
-  } as any);
+  });
 
   return (
     <>

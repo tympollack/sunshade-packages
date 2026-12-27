@@ -9,7 +9,6 @@ import {
   isRootApexDomain,
   parseSenderAddress,
   resolveAlertSender,
-  type EmailLogger,
   type ResendLike,
 } from '../index';
 

@@ -281,7 +281,9 @@ function scanSupabaseServiceRoleJwts(text: string, source?: string): SecretScanF
           description: 'Supabase service_role JWT is present in scanned text.',
         });
       }
-    } catch {}
+    } catch {
+      // Malformed or non-JWT base64 payload -- nothing to inspect, not a finding.
+    }
   }
 
   return findings;

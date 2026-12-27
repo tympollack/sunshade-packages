@@ -26,6 +26,7 @@
   },
   "scripts": {
     "build": "tsup src/index.ts src/react/index.ts --dts --format cjs,esm --minify",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:boundaries": "vitest run"

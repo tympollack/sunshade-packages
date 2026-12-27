@@ -80,6 +80,7 @@ function writeCookiesToDocument(cookiesToWrite: readonly NormalizedCookieToSet[]
 }
 
 export function createBrowserClient<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors the upstream @supabase/supabase-js generic contract; unknown would change consumer semantics
   Database = any,
   SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> = 'public' extends keyof Omit<
     Database,

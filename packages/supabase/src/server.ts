@@ -102,6 +102,7 @@ export interface CreateServerClientOptions<SchemaName extends string = 'public'>
 }
 
 export function createServerClient<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors the upstream @supabase/supabase-js generic contract; unknown would change consumer semantics
   Database = any,
   SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> = 'public' extends keyof Omit<
     Database,
@@ -184,6 +185,7 @@ export type CreateServiceClientOptions<SchemaName extends string = 'public'> =
  * NEVER import or call this from client components or browser bundles.
  */
 export function createServiceClient<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors the upstream @supabase/supabase-js generic contract; unknown would change consumer semantics
   Database = any,
   SchemaName extends string & keyof Omit<Database, '__InternalSupabase'> = 'public' extends keyof Omit<
     Database,
@@ -209,5 +211,5 @@ export function createServiceClient<
       autoRefreshToken: false,
       ...options?.auth,
     },
-  } as SupabaseClientOptions<any>) as unknown as SupabaseClient<Database, SchemaName>;
+  } as SupabaseClientOptions<SchemaName>) as unknown as SupabaseClient<Database, SchemaName>;
 }
