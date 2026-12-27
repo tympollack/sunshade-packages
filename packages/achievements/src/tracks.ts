@@ -178,18 +178,18 @@ function estimateCriteria(
       const parts = criteria.rules.map((rule) =>
         estimateCriteria(rule, definition, snapshot, streakCounter)
       );
-      let best: AchievementProgressEstimate = {
+      let best: AchievementProgressEstimate | undefined;
+      for (const part of parts) {
+        if (!best || part.ratio > best.ratio || (part.isComplete && !best.isComplete)) {
+          best = part;
+        }
+      }
+      return best ?? {
         currentValue: 0,
         targetValue: 1,
         ratio: 0,
         isComplete: false,
       };
-      for (const part of parts) {
-        if (part.ratio > best.ratio || (part.isComplete && !best.isComplete)) {
-          best = part;
-        }
-      }
-      return best;
     }
   }
 }
