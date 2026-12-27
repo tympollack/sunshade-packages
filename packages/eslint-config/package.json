@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.js",
-    "./react": "./src/react.js"
+    "./react": "./src/react.js",
+    "./staged": "./src/staged.js"
   },
   "files": [
     "src"
@@ -17,7 +18,8 @@
   "dependencies": {
     "@eslint/js": "^10.0.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.77.0",
+    "eslint-plugin-react": "^7.37.5"
   },
   "peerDependencies": {
     "eslint": "^10.0.0"
