@@ -207,8 +207,14 @@ export function evaluateAchievementProgress(
     next: 0,
   });
   if (unlocked.has(definition.id)) {
+    const isUpperBound =
+      (definition.criteria.type === 'cumulative' ||
+        definition.criteria.type === 'threshold') &&
+      definition.criteria.operator === 'lte';
     return {
-      currentValue: Math.max(estimate.currentValue, estimate.targetValue),
+      currentValue: isUpperBound
+        ? estimate.currentValue
+        : Math.max(estimate.currentValue, estimate.targetValue),
       targetValue: estimate.targetValue,
       ratio: 1,
       isComplete: true,
