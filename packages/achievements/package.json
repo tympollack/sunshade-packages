@@ -24,6 +24,16 @@
       "import": "./dist/schemas.mjs",
       "require": "./dist/schemas.js"
     },
+    "./rarity": {
+      "types": "./dist/rarity.d.ts",
+      "import": "./dist/rarity.mjs",
+      "require": "./dist/rarity.js"
+    },
+    "./tracks": {
+      "types": "./dist/tracks.d.ts",
+      "import": "./dist/tracks.mjs",
+      "require": "./dist/tracks.js"
+    },
     "./evaluator": {
       "types": "./dist/evaluator.d.ts",
       "import": "./dist/evaluator.mjs",
