@@ -1,6 +1,6 @@
 {
   "name": "@digitalcanopy/security",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared security headers, CSP builders, public environment exposure audits, high-confidence client-bundle secret scanning, and audit CLI for SunShade ecosystem apps",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",

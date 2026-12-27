@@ -1,5 +1,41 @@
 # @digitalcanopy/ui
 
+## 0.7.1
+
+### Patch Changes
+
+- df8806c: Account for working horizontal and vertical scroll containers in `sunshade-ui-audit` (`evaluateDomGuardrails`) before flagging outer `overflow: hidden|clip` ancestors as `clipped-control` violations. Controls reachable via scrolling inside an `overflow-hidden` workspace canvas now pass, while controls clipped inside non-scrolling ancestors or inside a scroll container whose own box is clipped by an outer container still fail.
+
+## 0.7.0
+
+### Minor Changes
+
+- 14a3604: Add authenticated session isolation (`storageState`, `extraHTTPHeaders`, `authRoutes`, `publicRoutes`) and route-identity validation (`assertNoRedirect`, `expectedPath`, `waitForSelector` / `--expect-selector`) to `sunshade-ui-audit` and `@digitalcanopy/ui/audit`, including client-side redirect detection after hydration.
+
+### Patch Changes
+
+- 36f4a30: Exclude intentional visually hidden (`sr-only` / `clip: rect(0, 0, 0, 0)` / `clip-path: inset(50%)` 1×1px positioned) accessibility elements from `clipped-scroll-container` findings in `sunshade-ui-audit` while preserving detection of genuinely clipped containers.
+
+## 0.6.0
+
+### Minor Changes
+
+- fd11815: Add platform-scoped subpath exports (`@digitalcanopy/ui/web`, `@digitalcanopy/ui/native`, and `@digitalcanopy/ui/modal-manager`) while keeping the root export (`.`) unchanged for backward compatibility. `@digitalcanopy/ui/web` is marked `'use client';` and excludes all `react-native`, `nativewind`, and `solito` imports so Next.js and pure React web apps can import DOM primitives and modal scroll-locking helpers cleanly.
+
+## 0.5.0
+
+### Minor Changes
+
+- b69c601: Add strictly scoped scrollbar utilities (`.scrollbar-thin`, `.scrollbar-none`, and `scrollbar-thumb-*`, `scrollbar-thumb-hover-*`, `scrollbar-track-*` color helpers) to the Tailwind preset plugin (`tailwind.preset.js` and `src/tailwind/preset.ts`) and export `@digitalcanopy/ui/styles/scrollbar.css` for Tailwind v4 and plain CSS consumers. Activates the scrollbar classes already used by `ModalShell` without global `::-webkit-scrollbar` leakage.
+
+## 0.4.2
+
+### Patch Changes
+
+- 40f3b00: Make Skeleton shimmer colors and SiteFooter visual treatment dynamically themeable through presets, partial theme overrides, and CSS variable references while preserving backward-compatible defaults.
+- Updated dependencies [9c34047]
+  - @digitalcanopy/supabase@0.2.0
+
 ## 0.4.1
 
 ### Patch Changes
