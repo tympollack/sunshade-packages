@@ -69,7 +69,7 @@ export function ModalShell({
         style={styles.backdrop}
       >
         <Pressable
-          style={StyleSheet.absoluteFillObject}
+          style={styles.fill}
           onPress={onClose}
           accessibilityRole="button"
           accessibilityLabel="Close overlay"
@@ -155,6 +155,13 @@ export function ModalShell({
 }
 
 const styles = StyleSheet.create({
+  fill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   backdrop: {
     backgroundColor: 'rgba(0, 0, 0, 0.70)',
     justifyContent: 'center',
