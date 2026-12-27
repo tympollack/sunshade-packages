@@ -32,7 +32,8 @@ try {
 
   const installedPkgDir = path.join(tmpDir, 'node_modules', '@digitalcanopy', 'assets');
   fs.mkdirSync(installedPkgDir, { recursive: true });
-  execFileSync('tar', ['-xzf', tarballPath, '-C', installedPkgDir, '--strip-components=1'], {
+  execFileSync('tar', ['-xzf', tarballName, '-C', 'node_modules/@digitalcanopy/assets', '--strip-components=1', '--force-local'], {
+    cwd: tmpDir,
     stdio: 'pipe',
   });
 
