@@ -1,0 +1,135 @@
+name: dependabot-automerge-sweeper
+
+on:
+  schedule:
+    - cron: '9,29,49 * * * *'
+  workflow_dispatch:
+    inputs:
+      only_repo:
+        description: 'Sweep only this repo (blank = whole ecosystem)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Report what would merge, merge nothing'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-sweeper
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Sweep ecosystem for green dependabot PRs
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_SWEEP_PAT }}
+          ONLY_REPO: ${{ inputs.only_repo }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          OWNER=tympollack
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::DEPENDABOT_SWEEP_PAT secret is not set - nothing can be swept"
+            exit 1
+          fi
+
+          is_major_bump() {
+            local title="$1"
+            local pair
+            pair=$(printf '%s' "$title" | sed -n 's/.*bump [^ ]* from \([0-9][0-9.]*\) to \([0-9][0-9.]*\).*/\1 \2/p')
+            if [ -z "$pair" ]; then
+              return 1
+            fi
+            local old_major new_major
+            old_major=$(printf '%s' "$pair" | cut -d' ' -f1 | cut -d. -f1)
+            new_major=$(printf '%s' "$pair" | cut -d' ' -f2 | cut -d. -f1)
+            [ "$old_major" != "$new_major" ]
+          }
+
+          sweep_repo() {
+            local repo="$1"
+            local prs
+            if ! prs=$(gh pr list --repo "$OWNER/$repo" --state open --limit 50 --json number,title,author,mergeable 2>/dev/null); then
+              echo "[$repo] WARNING: could not list PRs - skipped"
+              return
+            fi
+            local count
+            count=$(printf '%s' "$prs" | jq '[.[] | select(.author.login == "dependabot[bot]")] | length')
+            if [ "$count" -eq 0 ]; then
+              return
+            fi
+            echo "[$repo] $count open dependabot PR(s)"
+            printf '%s' "$prs" | jq -c '.[] | select(.author.login == "dependabot[bot]")' | while read -r pr; do
+              num=$(printf '%s' "$pr" | jq -r '.number')
+              title=$(printf '%s' "$pr" | jq -r '.title')
+              mergeable=$(printf '%s' "$pr" | jq -r '.mergeable')
+              echo "  PR #$num: $title"
+
+              if is_major_bump "$title"; then
+                echo "    SKIP - major version bump needs human review"
+                continue
+              fi
+              if [ "$mergeable" = "CONFLICTING" ]; then
+                echo "    SKIP - merge conflicts"
+                continue
+              fi
+
+              checks=$(gh pr checks "$num" --repo "$OWNER/$repo" --json bucket 2>/dev/null || echo '[]')
+              total=$(printf '%s' "$checks" | jq 'length')
+              pending=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "pending")] | length')
+              failed=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "fail")] | length')
+
+              if [ "$total" -eq 0 ]; then
+                echo "    SKIP - no CI checks configured, nothing to verify against"
+                continue
+              fi
+              if [ "$failed" -gt 0 ]; then
+                echo "    SKIP - $failed failing check(s)"
+                continue
+              fi
+              if [ "$pending" -gt 0 ]; then
+                echo "    SKIP - $pending check(s) still pending, next sweep will catch it"
+                continue
+              fi
+
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "    WOULD MERGE (dry run) - all $total checks green"
+                continue
+              fi
+
+              if gh pr merge "$num" --repo "$OWNER/$repo" --squash --delete-branch 2>&1 | sed 's/^/    /'; then
+                echo "    MERGED - all $total checks green"
+              else
+                echo "    WARNING - merge command failed, left open"
+              fi
+              sleep 2
+            done
+          }
+
+          if [ -n "$ONLY_REPO" ]; then
+            repos="$ONLY_REPO"
+          else
+            repos=$(gh api "users/$OWNER/repos?per_page=100" --paginate -q '.[] | select(.archived == false) | .name' 2>/dev/null)
+          fi
+
+          if [ -z "$repos" ]; then
+            echo "::error::repository discovery returned nothing - check token permissions"
+            exit 1
+          fi
+
+          total_repos=0
+          for repo in $repos; do
+            total_repos=$((total_repos + 1))
+            sweep_repo "$repo"
+          done
+          echo "Sweep complete across $total_repos repos (dry_run=$DRY_RUN)"
