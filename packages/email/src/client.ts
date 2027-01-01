@@ -46,6 +46,8 @@ const VALID_APP_IDS = new Set<SunshadeAppId>([
   'valerie',
   'cozy',
   'madeintheshade',
+  'tracker',
+  'bounty',
 ]);
 
 const DEFAULT_MAX_RETRIES = 3;

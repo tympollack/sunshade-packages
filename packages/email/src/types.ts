@@ -23,7 +23,9 @@ export type SunshadeAppId =
   | 'hub'
   | 'valerie'
   | 'cozy'
-  | 'madeintheshade';
+  | 'madeintheshade'
+  | 'tracker'
+  | 'bounty';
 
 /**
  * Outbound delivery channel tag enforced across all @digitalcanopy/email sends.
