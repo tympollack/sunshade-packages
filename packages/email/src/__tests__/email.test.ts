@@ -140,6 +140,19 @@ describe('createEmailClient validation', () => {
       })
     ).toThrow(EmailValidationError);
   });
+
+  it('accepts tracker and bounty application identifiers', () => {
+    for (const appId of ['tracker', 'bounty'] as const) {
+      expect(() =>
+        createEmailClient({
+          apiKey: 're_test',
+          appId,
+          defaultFrom: 'SunShade Systems <auth@sunshade.icu>',
+          resendClient: createMockResend().client,
+        })
+      ).not.toThrow();
+    }
+  });
 });
 
 describe('sendTransactional', () => {
