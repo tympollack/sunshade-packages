@@ -21,17 +21,20 @@ describe('Ball-Kick DramaCast Cartridge Manifest & Vector Packets', () => {
     expect(ballKickCartridgeManifest.supportsPresencePiP).toBe(true);
     expect(Object.isFrozen(ballKickCartridgeManifest)).toBe(true);
 
-    const roundTripped = adapter.deserializeStateSnapshot(
-      adapter.serializeStateSnapshot({
-        kickId: 7,
-        bounceIndex: 5,
-        propBreakCostUsdCents: 12450,
-        hazardBonkCount: 2,
-        explosionRadiusCm: 320,
-        comboActive: true,
-        modifier: 'explosive',
-      })
-    );
+    const serialized = adapter.serializeStateSnapshot({
+      kickId: 7,
+      bounceIndex: 5,
+      propBreakCostUsdCents: 12450,
+      hazardBonkCount: 2,
+      explosionRadiusCm: 320,
+      comboActive: true,
+      modifier: 'explosive',
+    });
+    for (const field of ballKickCartridgeManifest.telemetryFields) {
+      expect(serialized).toHaveProperty(field.key);
+    }
+
+    const roundTripped = adapter.deserializeStateSnapshot(serialized);
     expect(roundTripped.kickId).toBe(7);
     expect(roundTripped.modifier).toBe('explosive');
     expect(roundTripped.comboActive).toBe(true);

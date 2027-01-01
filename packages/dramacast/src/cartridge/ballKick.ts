@@ -38,11 +38,11 @@ export const ballKickCartridgeManifest: CartridgePluginManifest =
     telemetryFields: [
       { key: 'kickId', type: 'uint16', min: 0, max: 65535 },
       { key: 'bounceIndex', type: 'uint16', min: 0, max: 255 },
-      { key: 'propBreakCostCents', type: 'uint16', min: 0, max: 65535 },
+      { key: 'propBreakCostUsdCents', type: 'uint16', min: 0, max: 65535 },
       { key: 'hazardBonkCount', type: 'uint16', min: 0, max: 255 },
       { key: 'explosionRadiusCm', type: 'uint16', min: 0, max: 5000 },
       { key: 'comboActive', type: 'bool' },
-      { key: 'ballModifier', type: 'enum', enumValues: ['standard', 'ballistic', 'armored', 'explosive'] },
+      { key: 'modifier', type: 'enum', enumValues: ['standard', 'ballistic', 'armored', 'explosive'] },
     ],
     supportsPresencePiP: true,
     metadata: {
