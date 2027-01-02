@@ -48,7 +48,7 @@ jobs:
             local body="$2"
             local pair old_major new_major
 
-            # Single-dependency PR title: "bump <pkg> from <old> to <new>"
+            # 1. Single-dependency PR title: "bump <pkg> from <old> to <new>"
             pair=$(printf '%s' "$title" | sed -nE 's/.*[Bb]ump [^ ]+ from v?([0-9][0-9.]*) to v?([0-9][0-9.]*).*/\1 \2/p' | head -n 1)
             if [ -n "$pair" ]; then
               old_major=$(printf '%s' "$pair" | cut -d' ' -f1 | cut -d. -f1)
@@ -57,25 +57,89 @@ jobs:
               return $?
             fi
 
-            # Grouped PR or non-standard title: inspect all Dependabot "Bumps/Updates ... from X to Y" lines in PR body.
-            # Fail closed (require manual review) if zero pairs can be parsed or any bump is major.
-            local pairs found_any=0
-            pairs=$(printf '%s' "$body" | sed -nE 's/.*([Bb]umps?|[Uu]pdates?) .* from `?v?([0-9][0-9.]*)`? to `?v?([0-9][0-9.]*)`?.*/\2 \3/p')
-            if [ -z "$pairs" ]; then
+            # Expected update count from grouped PR title ("with N update(s)"), if present.
+            local expected_count
+            expected_count=$(printf '%s' "$title" | sed -nE 's/.*with ([0-9]+) updates?.*/\1/p' | head -n 1)
+
+            # 2. Grouped PR: parse the generated "| Package | From | To |" table exclusively
+            # (never reading release notes or commit lists). Fallback to top-level "Updates ..."
+            # lines strictly outside <details>...</details> blocks when no table is present.
+            local rows parsed_count=0
+            rows=$(printf '%s\n' "$body" | awk '
+              function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+              function strip_ticks(s) { gsub(/`/, "", s); return trim(s) }
+              BEGIN { in_table = 0; saw_table = 0; details_depth = 0 }
+              {
+                line = $0
+                gsub(/\r$/, "", line)
+                if (!saw_table && line ~ /^\|[[:space:]]*Package[[:space:]]*\|[[:space:]]*From[[:space:]]*\|[[:space:]]*To[[:space:]]*\|/) {
+                  in_table = 1
+                  saw_table = 1
+                  next
+                }
+                if (in_table) {
+                  if (line ~ /^\|[[:space:]:-]+\|/) next
+                  if (line !~ /^\|/) { in_table = 0; next }
+                  n = split(line, cols, "|")
+                  if (n >= 4) {
+                    print strip_ticks(cols[3]) "\t" strip_ticks(cols[4])
+                  }
+                  next
+                }
+                if (!saw_table) {
+                  if (line ~ /<details([[:space:]>]|$)/) { details_depth++ }
+                  if (details_depth == 0) {
+                    if (line ~ /^(Updates|Bumps)[[:space:]]+[^ ].*[[:space:]]+from[[:space:]]+`?v?[0-9][0-9.]*`?[[:space:]]+to[[:space:]]+`?v?[0-9][0-9.]*`?[[:space:]]*$/) {
+                      tmp = line
+                      sub(/^.*[[:space:]]+from[[:space:]]+/, "", tmp)
+                      sub(/[[:space:]]+to[[:space:]]+/, "\t", tmp)
+                      gsub(/`/, "", tmp)
+                      print trim(tmp)
+                    }
+                  }
+                  if (line ~ /<\/details>/) {
+                    if (details_depth > 0) details_depth--
+                  }
+                }
+              }
+            ')
+
+            # Fail closed if no rows could be classified at all.
+            if [ -z "$rows" ]; then
               return 0
             fi
 
-            while IFS=' ' read -r old_ver new_ver; do
-              [ -z "$old_ver" ] && continue
-              found_any=1
+            while IFS=$'\t' read -r old_ver new_ver; do
+              [ -z "$old_ver" ] && [ -z "$new_ver" ] && continue
+              parsed_count=$((parsed_count + 1))
+
+              old_ver="${old_ver#v}"
+              new_ver="${new_ver#v}"
+
+              # Fail closed on non-numeric versions (e.g., "removed", SHAs, ranges).
+              if ! printf '%s' "$old_ver" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+                return 0
+              fi
+              if ! printf '%s' "$new_ver" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+                return 0
+              fi
+
               old_major=$(printf '%s' "$old_ver" | cut -d. -f1)
               new_major=$(printf '%s' "$new_ver" | cut -d. -f1)
               if [ "$old_major" != "$new_major" ]; then
                 return 0
               fi
-            done <<< "$pairs"
+            done <<< "$rows"
 
-            [ "$found_any" -eq 0 ]
+            if [ "$parsed_count" -eq 0 ]; then
+              return 0
+            fi
+            # Fail closed if a grouped PR's title declares more/fewer updates than classified rows.
+            if [ -n "$expected_count" ] && [ "$parsed_count" -ne "$expected_count" ]; then
+              return 0
+            fi
+
+            return 1
           }
 
           sweep_repo() {
