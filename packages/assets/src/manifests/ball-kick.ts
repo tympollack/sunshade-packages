@@ -58,6 +58,14 @@ export const ballKickAssetManifest: BallKickAssetManifest = {
   ],
 };
 
+function trimSlashes(input: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && input.charCodeAt(start) === 47) start++;
+  while (end > start && input.charCodeAt(end - 1) === 47) end--;
+  return input.slice(start, end);
+}
+
 /**
  * Resolves a canonical Ball-Kick asset category and relative file/key to its Cloudflare R2 CDN URL.
  */
@@ -66,8 +74,8 @@ export function getBallKickAssetUrl(
   keyOrPath: string,
   ext?: string
 ): string {
-  const cleanCat = category.replace(/^\/+|\/+$/g, '');
-  let cleanKey = keyOrPath.replace(/^\/+|\/+$/g, '');
+  const cleanCat = trimSlashes(category);
+  let cleanKey = trimSlashes(keyOrPath);
   if (cleanKey.toLowerCase().startsWith(`${cleanCat}/`)) {
     cleanKey = cleanKey.slice(cleanCat.length + 1);
   }
