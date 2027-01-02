@@ -43,40 +43,128 @@ jobs:
             exit 1
           fi
 
-          is_major_bump() {
+          needs_manual_review() {
             local title="$1"
-            local pair
-            pair=$(printf '%s' "$title" | sed -n 's/.*bump [^ ]* from \([0-9][0-9.]*\) to \([0-9][0-9.]*\).*/\1 \2/p')
-            if [ -z "$pair" ]; then
-              return 1
+            local body="$2"
+            local pair old_major new_major
+
+            # 1. Single-dependency PR title: "bump <pkg> from <old> to <new>"
+            pair=$(printf '%s' "$title" | sed -nE 's/.*[Bb]ump [^ ]+ from v?([0-9][0-9.]*) to v?([0-9][0-9.]*).*/\1 \2/p' | head -n 1)
+            if [ -n "$pair" ]; then
+              old_major=$(printf '%s' "$pair" | cut -d' ' -f1 | cut -d. -f1)
+              new_major=$(printf '%s' "$pair" | cut -d' ' -f2 | cut -d. -f1)
+              [ "$old_major" != "$new_major" ]
+              return $?
             fi
-            local old_major new_major
-            old_major=$(printf '%s' "$pair" | cut -d' ' -f1 | cut -d. -f1)
-            new_major=$(printf '%s' "$pair" | cut -d' ' -f2 | cut -d. -f1)
-            [ "$old_major" != "$new_major" ]
+
+            # Expected update count from grouped PR title ("with N update(s)"), if present.
+            local expected_count
+            expected_count=$(printf '%s' "$title" | sed -nE 's/.*with ([0-9]+) updates?.*/\1/p' | head -n 1)
+
+            # 2. Grouped PR: parse the generated "| Package | From | To |" table exclusively
+            # (never reading release notes or commit lists). Fallback to top-level "Updates ..."
+            # lines strictly outside <details>...</details> blocks when no table is present.
+            local rows parsed_count=0
+            rows=$(printf '%s\n' "$body" | awk '
+              function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+              function strip_ticks(s) { gsub(/`/, "", s); return trim(s) }
+              BEGIN { in_table = 0; saw_table = 0; details_depth = 0 }
+              {
+                line = $0
+                gsub(/\r$/, "", line)
+                if (!saw_table && line ~ /^\|[[:space:]]*Package[[:space:]]*\|[[:space:]]*From[[:space:]]*\|[[:space:]]*To[[:space:]]*\|/) {
+                  in_table = 1
+                  saw_table = 1
+                  next
+                }
+                if (in_table) {
+                  if (line ~ /^\|[[:space:]:-]+\|/) next
+                  if (line !~ /^\|/) { in_table = 0; next }
+                  n = split(line, cols, "|")
+                  if (n >= 4) {
+                    print strip_ticks(cols[3]) "\t" strip_ticks(cols[4])
+                  }
+                  next
+                }
+                if (!saw_table) {
+                  if (line ~ /<details([[:space:]>]|$)/) { details_depth++ }
+                  if (details_depth == 0) {
+                    if (line ~ /^(Updates|Bumps)[[:space:]]+[^ ].*[[:space:]]+from[[:space:]]+`?v?[0-9][0-9.]*`?[[:space:]]+to[[:space:]]+`?v?[0-9][0-9.]*`?[[:space:]]*$/) {
+                      tmp = line
+                      sub(/^.*[[:space:]]+from[[:space:]]+/, "", tmp)
+                      sub(/[[:space:]]+to[[:space:]]+/, "\t", tmp)
+                      gsub(/`/, "", tmp)
+                      print trim(tmp)
+                    }
+                  }
+                  if (line ~ /<\/details>/) {
+                    if (details_depth > 0) details_depth--
+                  }
+                }
+              }
+            ')
+
+            # Fail closed if no rows could be classified at all.
+            if [ -z "$rows" ]; then
+              return 0
+            fi
+
+            while IFS=$'\t' read -r old_ver new_ver; do
+              [ -z "$old_ver" ] && [ -z "$new_ver" ] && continue
+              parsed_count=$((parsed_count + 1))
+
+              old_ver="${old_ver#v}"
+              new_ver="${new_ver#v}"
+
+              # Fail closed on non-numeric versions (e.g., "removed", SHAs, ranges).
+              if ! printf '%s' "$old_ver" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+                return 0
+              fi
+              if ! printf '%s' "$new_ver" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+                return 0
+              fi
+
+              old_major=$(printf '%s' "$old_ver" | cut -d. -f1)
+              new_major=$(printf '%s' "$new_ver" | cut -d. -f1)
+              if [ "$old_major" != "$new_major" ]; then
+                return 0
+              fi
+            done <<< "$rows"
+
+            if [ "$parsed_count" -eq 0 ]; then
+              return 0
+            fi
+            # Fail closed if a grouped PR's title declares more/fewer updates than classified rows.
+            if [ -n "$expected_count" ] && [ "$parsed_count" -ne "$expected_count" ]; then
+              return 0
+            fi
+
+            return 1
           }
 
           sweep_repo() {
             local repo="$1"
             local prs
-            if ! prs=$(gh pr list --repo "$OWNER/$repo" --state open --limit 50 --json number,title,author,mergeable 2>/dev/null); then
+            if ! prs=$(gh pr list --repo "$OWNER/$repo" --state open --limit 50 --json number,title,body,author,mergeable 2>/dev/null); then
               echo "[$repo] WARNING: could not list PRs - skipped"
               return
             fi
-            local count
-            count=$(printf '%s' "$prs" | jq '[.[] | select(.author.login == "dependabot[bot]")] | length')
+            local candidates count
+            candidates=$(printf '%s' "$prs" | jq -c '[.[] | select(.author.is_bot == true and .author.login == "app/dependabot")]')
+            count=$(printf '%s' "$candidates" | jq 'length')
             if [ "$count" -eq 0 ]; then
               return
             fi
             echo "[$repo] $count open dependabot PR(s)"
-            printf '%s' "$prs" | jq -c '.[] | select(.author.login == "dependabot[bot]")' | while read -r pr; do
+            printf '%s' "$candidates" | jq -c '.[]' | while read -r pr; do
               num=$(printf '%s' "$pr" | jq -r '.number')
               title=$(printf '%s' "$pr" | jq -r '.title')
+              body=$(printf '%s' "$pr" | jq -r '.body // ""')
               mergeable=$(printf '%s' "$pr" | jq -r '.mergeable')
               echo "  PR #$num: $title"
 
-              if is_major_bump "$title"; then
-                echo "    SKIP - major version bump needs human review"
+              if needs_manual_review "$title" "$body"; then
+                echo "    SKIP - major or unclassified/grouped version bump needs human review"
                 continue
               fi
               if [ "$mergeable" = "CONFLICTING" ]; then
@@ -86,8 +174,12 @@ jobs:
 
               checks=$(gh pr checks "$num" --repo "$OWNER/$repo" --json bucket 2>/dev/null || echo '[]')
               total=$(printf '%s' "$checks" | jq 'length')
+              passed=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "pass")] | length')
               pending=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "pending")] | length')
               failed=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "fail")] | length')
+              cancelled=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "cancel")] | length')
+              skipped=$(printf '%s' "$checks" | jq '[.[] | select(.bucket == "skipping")] | length')
+              other=$(printf '%s' "$checks" | jq '[.[] | select(.bucket != "pass" and .bucket != "pending" and .bucket != "fail" and .bucket != "cancel" and .bucket != "skipping")] | length')
 
               if [ "$total" -eq 0 ]; then
                 echo "    SKIP - no CI checks configured, nothing to verify against"
@@ -97,18 +189,30 @@ jobs:
                 echo "    SKIP - $failed failing check(s)"
                 continue
               fi
+              if [ "$cancelled" -gt 0 ]; then
+                echo "    SKIP - $cancelled cancelled check(s)"
+                continue
+              fi
               if [ "$pending" -gt 0 ]; then
                 echo "    SKIP - $pending check(s) still pending, next sweep will catch it"
                 continue
               fi
+              if [ "$other" -gt 0 ]; then
+                echo "    SKIP - $other check(s) in unrecognized bucket"
+                continue
+              fi
+              if [ "$passed" -eq 0 ]; then
+                echo "    SKIP - no passing checks ($skipped skipped)"
+                continue
+              fi
 
               if [ "$DRY_RUN" = "true" ]; then
-                echo "    WOULD MERGE (dry run) - all $total checks green"
+                echo "    WOULD MERGE (dry run) - $passed passed, $skipped skipped ($total total)"
                 continue
               fi
 
               if gh pr merge "$num" --repo "$OWNER/$repo" --squash --delete-branch 2>&1 | sed 's/^/    /'; then
-                echo "    MERGED - all $total checks green"
+                echo "    MERGED - $passed passed, $skipped skipped ($total total)"
               else
                 echo "    WARNING - merge command failed, left open"
               fi
