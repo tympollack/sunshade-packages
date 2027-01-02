@@ -1,4 +1,5 @@
 import React, { useState, type ReactNode } from 'react';
+import type { CadenceMediaReactionOption } from '../hooks/useCadenceMediaSensor';
 import { EyeBreakWidget } from '../widgets/builtins/EyeBreakWidget';
 import type { CadenceWidgetDefinition } from '../widgets/registry';
 
@@ -17,6 +18,10 @@ export interface ChapterEndCardProps {
   onLoadNextChapter?: () => void;
   /** Invoked when the 20-20-20 optical reset completes. */
   onEyeResetComplete?: (payload?: Record<string, unknown>) => void;
+  /** Optional 1-tap reaction chips surfaced at chapter end for passive cultural telemetry. */
+  reactionChips?: readonly CadenceMediaReactionOption[];
+  /** Invoked when a user selects a 1-tap reaction chip. */
+  onReactionSelect?: (reaction: CadenceMediaReactionOption) => void;
   /** Optional micro-interaction widget definition or node to embed inside the card. */
   widget?: CadenceWidgetDefinition | null;
   /** Optional custom rendered widget node. */
@@ -42,6 +47,8 @@ export function ChapterEndCard({
   onStepAway,
   onLoadNextChapter,
   onEyeResetComplete,
+  reactionChips,
+  onReactionSelect,
   widget,
   children,
   onWidgetComplete,
@@ -50,6 +57,7 @@ export function ChapterEndCard({
 }: ChapterEndCardProps) {
   const [showEyeReset, setShowEyeReset] = useState(false);
   const [steppedAway, setSteppedAway] = useState(false);
+  const [selectedReactionId, setSelectedReactionId] = useState<string | null>(null);
 
   const resolvedSubtext =
     subtext ??
@@ -94,6 +102,37 @@ export function ChapterEndCard({
       <p className="mt-2 text-sm leading-relaxed text-slate-300">
         {resolvedSubtext}
       </p>
+
+      {reactionChips && reactionChips.length > 0 && (
+        <div
+          data-testid="cadence-reaction-chips"
+          className="mt-4 flex flex-wrap items-center gap-2"
+        >
+          <span className="text-xs text-slate-400">How did this chapter feel?</span>
+          {reactionChips.map((chip) => {
+            const active = selectedReactionId === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={active}
+                data-testid={`cadence-reaction-chip-${chip.id}`}
+                onClick={() => {
+                  setSelectedReactionId(chip.id);
+                  onReactionSelect?.(chip);
+                }}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {(WidgetComponent || children) && (
         <div
