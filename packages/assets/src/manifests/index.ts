@@ -4,6 +4,7 @@ import modularCharactersAtlasJson from './modular-characters.atlas.json';
 import uiSpritesAtlasJson from './ui-sprites.atlas.json';
 
 export * from './keys';
+export * from './ball-kick';
 
 /**
  * Atlas and Sprite Sheet Coordinate Specifications
