@@ -1,5 +1,11 @@
 # @digitalcanopy/cadence
 
+## 0.2.0
+
+### Minor Changes
+
+- 079d4a1: Add `useCadenceMediaSensor` hook and `ChapterEndCard` reaction chips.
+
 ## 0.1.1
 
 ### Patch Changes
